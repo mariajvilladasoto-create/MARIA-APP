@@ -654,7 +654,10 @@ export function NotebookWorkspace({
 
       {/* Floating Zoom controls pill */}
       {!zoomWindowOpen && (
-        <div className="zoom-pill" aria-label="Control de zoom">
+        <div
+          className={`zoom-pill${aiOpen ? ' zoom-pill--with-drawer' : ''}`}
+          aria-label="Control de zoom"
+        >
           <button
             type="button"
             className="tab-close-btn"

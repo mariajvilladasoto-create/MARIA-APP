@@ -885,6 +885,13 @@ dialog::backdrop {
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   z-index: 25;
+  transition: right 0.2s ease;
+}
+
+@media (min-width: 901px) {
+  .zoom-pill--with-drawer {
+    right: calc(356px + var(--safe-right));
+  }
 }
 
 /* Zoom Window */

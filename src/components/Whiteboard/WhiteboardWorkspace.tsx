@@ -77,7 +77,13 @@ export function WhiteboardWorkspace({ doc, appSettings, onUpdateDoc, onNotify }:
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg-app').trim() || '#EEF2F7';
+      const computedBg =
+        (containerRef.current && getComputedStyle(containerRef.current).backgroundColor) ||
+        getComputedStyle(document.body).backgroundColor;
+      ctx.fillStyle =
+        computedBg && computedBg !== 'rgba(0, 0, 0, 0)' && computedBg !== 'transparent'
+          ? computedBg
+          : '#EEF2F7';
       ctx.fillRect(0, 0, cw, ch);
 
       // Infinite adaptive dot grid
@@ -126,7 +132,7 @@ export function WhiteboardWorkspace({ doc, appSettings, onUpdateDoc, onNotify }:
       }
       ctx.restore();
     },
-    [cam, tool, color, appSettings.pressureSensitivity]
+    [cam, tool, color, appSettings.pressureSensitivity, appSettings.theme]
   );
 
   useEffect(() => {

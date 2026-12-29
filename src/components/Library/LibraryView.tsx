@@ -187,6 +187,7 @@ export function LibraryView({
           aria-pressed={activeSection === 'documents'}
           onClick={() => {
             onChangeSection('documents');
+            setCurrentFolderId(null);
             setSidebarOpen(false);
           }}
         >
@@ -536,6 +537,7 @@ export function LibraryView({
                         type="button"
                         className="tab-close-btn"
                         aria-label={t(lang, 'favorite')}
+                        aria-pressed={doc.favorite}
                         onClick={() => onToggleFavorite(doc)}
                         style={{ color: doc.favorite ? '#F59E0B' : undefined }}
                       >
