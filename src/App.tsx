@@ -42,6 +42,7 @@ import { NotebookWorkspace } from './components/Editor/NotebookWorkspace';
 import { WhiteboardWorkspace } from './components/Whiteboard/WhiteboardWorkspace';
 import { TextDocWorkspace } from './components/TextDoc/TextDocWorkspace';
 import { StudySetsWorkspace } from './components/StudySets/StudySetsWorkspace';
+import { OnboardingWizard } from './components/Onboarding/OnboardingWizard';
 
 export function App() {
   const [ready, setReady] = useState(false);
@@ -64,6 +65,7 @@ export function App() {
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [newDialogKind, setNewDialogKind] = useState<NewItemKind>('notebook');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const notify = useCallback((msg: string) => {
@@ -527,7 +529,16 @@ export function App() {
         <LibraryView
           lang={appSettings.language}
           customAiLanguage={appSettings.customAiLanguage}
+          studentProfile={
+            appSettings.studentProfile ?? {
+              onboardingCompleted: true,
+              level: 'IGCSE',
+              board: 'Pearson Edexcel',
+              subjects: ['Mathematics', 'Chemistry', 'Physics', 'Biology'],
+            }
+          }
           aiSettings={aiSettings}
+          onEditProfile={() => setProfileEditorOpen(true)}
           folders={folders}
           documents={documents}
           decks={decks}
@@ -620,11 +631,6 @@ export function App() {
             await db.revisionNotes.put(note);
             await refreshWorkspace();
           }}
-          onDeleteRevisionNote={async (id) => {
-            await db.revisionNotes.delete(id);
-            await refreshWorkspace();
-            notify('Apunte eliminado');
-          }}
           onSaveStudyPlan={async (plan) => {
             await db.studyPlans.put(plan);
             await refreshWorkspace();
@@ -704,9 +710,24 @@ export function App() {
         open={newDialogOpen}
         lang={appSettings.language}
         initialKind={newDialogKind}
+        studentProfile={appSettings.studentProfile}
         onClose={() => setNewDialogOpen(false)}
         onSubmit={handleCreateItem}
       />
+
+      {ready && (!appSettings.studentProfile?.onboardingCompleted || profileEditorOpen) && (
+        <OnboardingWizard
+          initialProfile={appSettings.studentProfile}
+          initialLanguage={appSettings.language}
+          isEditing={Boolean(appSettings.studentProfile?.onboardingCompleted)}
+          onCancel={() => setProfileEditorOpen(false)}
+          onComplete={async (profile, language) => {
+            await handleUpdateAppSettings({ studentProfile: profile, language });
+            setProfileEditorOpen(false);
+            notify(`Perfil listo: ${profile.level} · ${profile.board}`);
+          }}
+        />
+      )}
 
       <SettingsDialog
         open={settingsOpen}

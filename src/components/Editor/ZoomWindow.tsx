@@ -44,6 +44,28 @@ export function ZoomWindow({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const livePtsRef = useRef<StrokePoint[]>([]);
   const drawingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+
+  // Prevent iPadOS Safari scroll/Scribble on stylus touch inside ZoomWindow
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const blockTouch = (ev: TouchEvent) => {
+      for (let i = 0; i < ev.touches.length; i++) {
+        const t = ev.touches[i] as Touch & { touchType?: string };
+        if (t.touchType === 'stylus' || !applePencilOnly) {
+          ev.preventDefault();
+          return;
+        }
+      }
+    };
+    canvas.addEventListener('touchstart', blockTouch, { passive: false });
+    canvas.addEventListener('touchmove', blockTouch, { passive: false });
+    return () => {
+      canvas.removeEventListener('touchstart', blockTouch);
+      canvas.removeEventListener('touchmove', blockTouch);
+    };
+  }, [applePencilOnly]);
 
   const renderCanvas = () => {
     const canvas = canvasRef.current;
@@ -143,8 +165,11 @@ export function ZoomWindow({
   };
 
   const handleDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (applePencilOnly && e.pointerType === 'touch') return;
+    const isPen = e.pointerType === 'pen';
+    if (!isPen && applePencilOnly && e.pointerType === 'touch') return;
+    if (drawingRef.current && !isPen) return;
     e.preventDefault();
+    activePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -157,6 +182,8 @@ export function ZoomWindow({
 
   const handleMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!drawingRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    if (e.pointerType === 'pen') e.preventDefault();
     const native = e.nativeEvent as PointerEvent;
     const coalesced =
       typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
@@ -181,7 +208,9 @@ export function ZoomWindow({
     renderCanvas();
   };
 
-  const handleUp = () => {
+  const handleUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e && activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    activePointerIdRef.current = null;
     if (!drawingRef.current) return;
     drawingRef.current = false;
     const pts = [...livePtsRef.current];

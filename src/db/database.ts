@@ -26,6 +26,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoAdvanceZoom: true,
   quickColors: ['#111827', '#007AFF', '#E11D48'],
   quickWidths: [2.2, 4.0, 7.0],
+  studentProfile: {
+    onboardingCompleted: false,
+    level: 'IGCSE',
+    board: 'Pearson Edexcel',
+    subjects: ['Mathematics', 'Chemistry', 'Physics', 'Biology'],
+  },
 };
 
 export const AI_SETTINGS_STORAGE_KEY = 'maria_app_ai_settings_v1';

@@ -58,13 +58,38 @@ export type Language = 'es' | 'en' | 'fr' | 'de' | 'pt' | 'it' | 'zh' | 'ar' | '
 export type ExamLevel = 'IGCSE' | 'AS' | 'A-Level';
 
 export type ExamBoard =
-  | 'Cambridge (CAIE)'
   | 'Pearson Edexcel'
+  | 'Cambridge (CAIE)'
   | 'AQA'
   | 'OCR'
   | 'OxfordAQA'
+  | 'WJEC / Eduqas'
   | 'IB'
   | 'Other';
+
+export interface StudentProfile {
+  onboardingCompleted: boolean;
+  level: ExamLevel;
+  board: ExamBoard;
+  subjects: string[];
+  studentName?: string;
+}
+
+export type TopicDifficulty = 'easy' | 'medium' | 'hard';
+
+export interface TopicQuestion {
+  id: string;
+  level: ExamLevel;
+  board: ExamBoard;
+  subject: string;
+  unit: string;
+  topic: string;
+  difficulty: TopicDifficulty;
+  marks: number;
+  questionMarkdown: string;
+  markSchemeMarkdown: string;
+  modelAnswerMarkdown: string;
+}
 
 export type ExamCompletionStatus = 'pending' | 'completed';
 
@@ -407,6 +432,7 @@ export interface AppSettings {
   autoAdvanceZoom: boolean;
   quickColors: [string, string, string];
   quickWidths: [number, number, number];
+  studentProfile?: StudentProfile;
 }
 
 export interface SelectionState {

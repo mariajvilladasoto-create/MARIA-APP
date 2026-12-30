@@ -100,6 +100,8 @@ export function PageSurface({
   const liveTapeCurRef = useRef<{ x: number; y: number } | null>(null);
   const dragLassoRef = useRef<{ startX: number; startY: number; origPage: PageData; origSel: SelectionState } | null>(null);
   const drawingModeRef = useRef<'none' | 'ink' | 'erase' | 'lasso' | 'tape' | 'laser' | 'move-sel'>('none');
+  const activePointerIdRef = useRef<number | null>(null);
+  const fxRafRef = useRef<number | null>(null);
   const eraserDirtyRef = useRef(false);
   const eraserWorkingPageRef = useRef<PageData | null>(null);
   const laserTrailRef = useRef<LaserTrailPoint[]>([]);
@@ -344,15 +346,75 @@ export function PageSurface({
     laserRafRef.current = requestAnimationFrame(step);
   };
 
+  const scheduleFxDraw = useCallback(() => {
+    if (fxRafRef.current !== null) return;
+    fxRafRef.current = requestAnimationFrame(() => {
+      fxRafRef.current = null;
+      drawFxLayer();
+    });
+  }, [drawFxLayer]);
+
   useEffect(() => {
     return () => {
       if (laserRafRef.current) cancelAnimationFrame(laserRafRef.current);
+      if (fxRafRef.current !== null) cancelAnimationFrame(fxRafRef.current);
     };
   }, []);
 
+  // Critical iPadOS Safari Apple Pencil fix:
+  // Prevent Safari scroll/Scribble/selection whenever a stylus touch starts or moves,
+  // while still allowing finger pan/pinch when applePencilOnly is enabled.
+  useEffect(() => {
+    const canvas = fxCanvasRef.current;
+    if (!canvas) return;
+
+    const hasStylusTouch = (ev: TouchEvent): boolean => {
+      for (let i = 0; i < ev.touches.length; i++) {
+        const t = ev.touches[i] as Touch & { touchType?: string };
+        if (t.touchType === 'stylus') return true;
+      }
+      for (let i = 0; i < ev.changedTouches.length; i++) {
+        const t = ev.changedTouches[i] as Touch & { touchType?: string };
+        if (t.touchType === 'stylus') return true;
+      }
+      return false;
+    };
+
+    const onTouchStart = (ev: TouchEvent) => {
+      if (activeTool === 'hand') return;
+      if (!applePencilOnly || hasStylusTouch(ev)) {
+        ev.preventDefault();
+      }
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      if (activeTool === 'hand') return;
+      if (drawingModeRef.current !== 'none' || !applePencilOnly || hasStylusTouch(ev)) {
+        ev.preventDefault();
+      }
+    };
+
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+    };
+  }, [activeTool, applePencilOnly]);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     onFocusPage();
-    if (!e.isPrimary) return;
+
+    const isPen = e.pointerType === 'pen';
+    // Palm-safe rule: NEVER reject Apple Pencil (pen) when !e.isPrimary, because
+    // resting a palm on iPad before lowering the pencil makes the palm isPrimary=true
+    // and the Apple Pencil isPrimary=false!
+    if (!isPen && !e.isPrimary) return;
+
+    // If a pen stroke is already active, ignore stray finger/palm touches completely
+    if (drawingModeRef.current !== 'none' && activePointerIdRef.current !== null && !isPen) {
+      return;
+    }
 
     const pt = getLocalPoint(e);
 
@@ -373,7 +435,12 @@ export function PageSurface({
       const b = selection.bounds;
       if (pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height) {
         e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
+        activePointerIdRef.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
         drawingModeRef.current = 'move-sel';
         dragLassoRef.current = { startX: pt.x, startY: pt.y, origPage: page, origSel: selection };
         return;
@@ -454,6 +521,7 @@ export function PageSurface({
     }
 
     e.preventDefault();
+    activePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -502,7 +570,8 @@ export function PageSurface({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (drawingModeRef.current === 'none') return;
-    if (!e.isPrimary) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    if (e.pointerType === 'pen') e.preventDefault();
 
     const native = e.nativeEvent as PointerEvent;
     const coalesced =
@@ -578,11 +647,19 @@ export function PageSurface({
       for (const s of samples) {
         livePtsRef.current.push(mapPt(s));
       }
-      drawFxLayer();
+      scheduleFxDraw();
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e && activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+      return;
+    }
+    activePointerIdRef.current = null;
+    if (fxRafRef.current !== null) {
+      cancelAnimationFrame(fxRafRef.current);
+      fxRafRef.current = null;
+    }
     const mode = drawingModeRef.current;
     drawingModeRef.current = 'none';
 

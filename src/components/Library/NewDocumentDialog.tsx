@@ -18,6 +18,7 @@ import type {
   Language,
   PaperColor,
   PaperTemplateId,
+  StudentProfile,
 } from '../../types/models';
 import { t, type TranslationKey } from '../../i18n/translations';
 import { COVER_OPTIONS, NotebookCover } from '../../templates/covers';
@@ -56,6 +57,7 @@ interface NewDocumentDialogProps {
   open: boolean;
   lang: Language;
   initialKind?: NewItemKind;
+  studentProfile?: StudentProfile;
   onClose: () => void;
   onSubmit: (payload: NewItemPayload) => Promise<void> | void;
 }
@@ -66,6 +68,7 @@ export function NewDocumentDialog({
   open,
   lang,
   initialKind = 'notebook',
+  studentProfile,
   onClose,
   onSubmit,
 }: NewDocumentDialogProps) {
@@ -96,6 +99,11 @@ export function NewDocumentDialog({
       setPdfFile(undefined);
       setMarkSchemeFile(undefined);
       setExamPaperCode('');
+      if (studentProfile) {
+        setExamLevel(studentProfile.level);
+        setExamBoard(studentProfile.board);
+        if (studentProfile.subjects[0]) setExamSubject(studentProfile.subjects[0]);
+      }
       if (initialKind === 'planner') {
         setCoverId('five-year-linen');
         setPaperColor('cream');
@@ -274,11 +282,12 @@ export function NewDocumentDialog({
                 <label className="field-label">
                   <span>Junta examinadora</span>
                   <select className="field-select" value={examBoard} onChange={(e) => setExamBoard(e.target.value as ExamBoard)}>
-                    <option value="Cambridge (CAIE)">Cambridge (CAIE)</option>
                     <option value="Pearson Edexcel">Pearson Edexcel</option>
+                    <option value="Cambridge (CAIE)">Cambridge (CAIE)</option>
                     <option value="AQA">AQA</option>
                     <option value="OCR">OCR</option>
                     <option value="OxfordAQA">OxfordAQA</option>
+                    <option value="WJEC / Eduqas">WJEC / Eduqas</option>
                     <option value="IB">IB</option>
                     <option value="Other">Otra</option>
                   </select>

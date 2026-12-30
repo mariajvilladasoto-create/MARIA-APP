@@ -45,6 +45,7 @@ export function WhiteboardWorkspace({ doc, appSettings, onUpdateDoc, onNotify }:
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const livePtsRef = useRef<StrokePoint[]>([]);
   const modeRef = useRef<'none' | 'pan' | 'draw' | 'erase'>('none');
+  const activePointerIdRef = useRef<number | null>(null);
   const panStartRef = useRef({ sx: 0, sy: 0, cx: 0, cy: 0 });
   const workingPageRef = useRef<PageData | null>(null);
 
@@ -211,7 +212,10 @@ export function WhiteboardWorkspace({ doc, appSettings, onUpdateDoc, onNotify }:
 
   const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!page) return;
-    if (tool === 'hand' || (appSettings.applePencilOnly && e.pointerType === 'touch')) {
+    const isPen = e.pointerType === 'pen';
+    if (modeRef.current !== 'none' && !isPen) return;
+    if (tool === 'hand' || (!isPen && appSettings.applePencilOnly && e.pointerType === 'touch')) {
+      activePointerIdRef.current = e.pointerId;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -234,6 +238,8 @@ export function WhiteboardWorkspace({ doc, appSettings, onUpdateDoc, onNotify }:
       return;
     }
 
+    e.preventDefault();
+    activePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -252,6 +258,8 @@ export function WhiteboardWorkspace({ doc, appSettings, onUpdateDoc, onNotify }:
 
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (modeRef.current === 'none') return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    if (e.pointerType === 'pen') e.preventDefault();
     if (modeRef.current === 'pan') {
       const dx = (e.clientX - panStartRef.current.sx) / cam.zoom;
       const dy = (e.clientY - panStartRef.current.sy) / cam.zoom;
@@ -270,7 +278,9 @@ export function WhiteboardWorkspace({ doc, appSettings, onUpdateDoc, onNotify }:
     }
   };
 
-  const onUp = () => {
+  const onUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e && activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+    activePointerIdRef.current = null;
     const m = modeRef.current;
     modeRef.current = 'none';
     if (m === 'pan') {

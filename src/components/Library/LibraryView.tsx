@@ -8,6 +8,7 @@ import {
   Download,
   FileText,
   Folder as FolderIcon,
+  GraduationCap,
   Grid,
   HardDrive,
   Layers,
@@ -33,13 +34,14 @@ import type {
   MemoryBubble,
   ReminderItem,
   RevisionNote,
+  StudentProfile,
   StudyPlan,
 } from '../../types/models';
 import { t } from '../../i18n/translations';
 import { NotebookCover } from '../../templates/covers';
 import { safeHidePopover, safeTogglePopover } from '../../utils/popoverFallback';
 import { ExamHubView } from './ExamHubView';
-import { RevisionHubView } from '../Revision/RevisionHubView';
+import { SaveMyExamsView } from '../Revision/SaveMyExamsView';
 import { MemoraeView } from '../Memorae/MemoraeView';
 
 export type LibrarySection =
@@ -54,7 +56,9 @@ export type LibrarySection =
 interface LibraryViewProps {
   lang: Language;
   customAiLanguage?: string;
+  studentProfile: StudentProfile;
   aiSettings: AISettings;
+  onEditProfile: () => void;
   folders: Folder[];
   documents: DocumentItem[];
   decks: FlashcardDeck[];
@@ -86,7 +90,6 @@ interface LibraryViewProps {
   onTogglePalmRejection: () => void;
   onUpdateExamMastery: (doc: DocumentItem, status: 'pending' | 'completed', mastery?: ExamMasteryRating) => void;
   onSaveRevisionNote: (note: RevisionNote) => Promise<void>;
-  onDeleteRevisionNote: (id: string) => Promise<void>;
   onSaveStudyPlan: (plan: StudyPlan) => Promise<void>;
   onDeleteStudyPlan: (id: string) => Promise<void>;
   onSyncPlanToMemorae: (plan: StudyPlan) => Promise<number>;
@@ -101,7 +104,9 @@ interface LibraryViewProps {
 export function LibraryView({
   lang,
   customAiLanguage,
+  studentProfile,
   aiSettings,
+  onEditProfile,
   folders,
   documents,
   decks,
@@ -133,7 +138,6 @@ export function LibraryView({
   onTogglePalmRejection,
   onUpdateExamMastery,
   onSaveRevisionNote,
-  onDeleteRevisionNote,
   onSaveStudyPlan,
   onDeleteStudyPlan,
   onSyncPlanToMemorae,
@@ -248,6 +252,31 @@ export function LibraryView({
             <X size={18} />
           </button>
         </div>
+
+        <button
+          type="button"
+          className="pencil-badge"
+          onClick={() => {
+            onEditProfile();
+            setSidebarOpen(false);
+          }}
+          title="Cambiar nivel (IGCSE / AS / A-Level), junta examinadora (Edexcel / CAIE / AQA / OCR) y asignaturas"
+          style={{
+            width: '100%',
+            justifyContent: 'flex-start',
+            minHeight: 36,
+            marginBottom: 6,
+            padding: '0 10px',
+            background: 'var(--accent-soft)',
+            borderColor: 'var(--accent)',
+            color: 'var(--accent)',
+          }}
+        >
+          <GraduationCap size={15} aria-hidden="true" />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {studentProfile.level} · {studentProfile.board}
+          </span>
+        </button>
 
         <button
           type="button"
@@ -515,20 +544,22 @@ export function LibraryView({
               onUpdateExamMastery={onUpdateExamMastery}
             />
           ) : activeSection === 'revision' ? (
-            <RevisionHubView
+            <SaveMyExamsView
               lang={lang}
               customAiLanguage={customAiLanguage}
+              studentProfile={studentProfile}
               aiSettings={aiSettings}
               revisionNotes={revisionNotes}
               studyPlans={studyPlans}
               examDocuments={documents.filter((d) => !d.trashedAt && d.examMeta)}
+              onEditProfile={onEditProfile}
               onSaveRevisionNote={onSaveRevisionNote}
-              onDeleteRevisionNote={onDeleteRevisionNote}
               onSaveStudyPlan={onSaveStudyPlan}
               onDeleteStudyPlan={onDeleteStudyPlan}
               onSyncPlanToMemorae={onSyncPlanToMemorae}
               onCreateDeckFromNote={onCreateDeckFromNote}
               onOpenDocument={onOpenDocument}
+              onCreateExam={() => onNewClick('exam')}
               onNotify={onNotify}
             />
           ) : activeSection === 'memorae' ? (
