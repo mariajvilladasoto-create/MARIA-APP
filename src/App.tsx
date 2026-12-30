@@ -46,7 +46,8 @@ import { WhiteboardWorkspace } from './components/Whiteboard/WhiteboardWorkspace
 import { TextDocWorkspace } from './components/TextDoc/TextDocWorkspace';
 import { StudySetsWorkspace } from './components/StudySets/StudySetsWorkspace';
 import { OnboardingWizard } from './components/Onboarding/OnboardingWizard';
-import type { OfficialPaperSpec } from './data/pmtCatalog';
+import type { DirectOfficialSession, OfficialPaperSpec } from './data/pmtCatalog';
+import { fetchOfficialExamPdfs } from './engine/pmtFetcher';
 
 export function App() {
   const [ready, setReady] = useState(false);
@@ -189,6 +190,112 @@ export function App() {
       }
       return remaining;
     });
+  };
+
+  const handleOpenDirectOfficialExam = async (
+    paper: OfficialPaperSpec,
+    session: DirectOfficialSession
+  ) => {
+    notify(`Descargando examen oficial ${paper.paperCode} (${session.label})...`);
+    try {
+      const fetched = await fetchOfficialExamPdfs(session.qpPdfUrl, session.msPdfUrl);
+      const meta = await inspectPdfBuffer(fetched.qpBuffer);
+      const now = Date.now();
+      const docId = uuidv4();
+      const qpBlobId = uuidv4();
+      let msBlobId: string | undefined;
+
+      await db.blobs.put({ id: qpBlobId, mimeType: 'application/pdf', data: fetched.qpBuffer });
+      if (fetched.msBuffer) {
+        msBlobId = uuidv4();
+        await db.blobs.put({ id: msBlobId, mimeType: 'application/pdf', data: fetched.msBuffer });
+      }
+
+      const pages = meta.pages.map((mp, idx) => ({
+        ...createEmptyPage(docId, idx, 'blank', 'white', mp.width || 612, mp.height || 792),
+        pdfPageIndex: idx,
+        pdfText: mp.text,
+      }));
+
+      const doc: DocumentItem = {
+        id: docId,
+        title: `${paper.title} — ${session.label}`,
+        type: 'exam',
+        folderId: null,
+        coverId: 'minimal-blue',
+        favorite: false,
+        createdAt: now,
+        updatedAt: now,
+        trashedAt: null,
+        pdfBlobId: qpBlobId,
+        outlines: [],
+        examMeta: {
+          level: paper.level,
+          board: paper.board,
+          subject: paper.subject,
+          paperCode: paper.paperCode,
+          yearSession: session.label,
+          durationMinutes: paper.durationMinutes,
+          maxMarks: paper.maxMarks,
+          status: 'pending',
+          medal: 'none',
+          markSchemeBlobId: msBlobId,
+          markSchemeFileName: fetched.msFileName,
+          attempts: [],
+        },
+      };
+
+      await db.transaction('rw', db.documents, db.pages, async () => {
+        await db.documents.put(doc);
+        if (pages.length) await db.pages.bulkPut(pages);
+      });
+      await refreshWorkspace();
+      openDocument(doc.id);
+      notify(
+        `✅ Examen oficial cargado (${pages.length} págs.${msBlobId ? ' + Mark Scheme oficial adjunto' : ''})`
+      );
+    } catch (err) {
+      notify(
+        `No se pudo cargar directo: ${err instanceof Error ? err.message : 'Error de red'}. Puedes abrirlo en PMT.`
+      );
+    }
+  };
+
+  const handleRecordTopicPerformance = async (
+    subject: string,
+    topic: string,
+    earnedMarks: number,
+    totalMarks: number
+  ) => {
+    const id = `${subject.toLowerCase()}::${topic.toLowerCase()}`;
+    const latest = await getAppSettings();
+    const existing = latest.topicPerformance ?? [];
+    const found = existing.find((x) => x.id === id);
+    const next = found
+      ? existing.map((x) =>
+          x.id === id
+            ? {
+                ...x,
+                earnedMarks: x.earnedMarks + earnedMarks,
+                totalMarks: x.totalMarks + totalMarks,
+                attempts: x.attempts + 1,
+                lastPracticedAt: Date.now(),
+              }
+            : x
+        )
+      : [
+          ...existing,
+          {
+            id,
+            subject,
+            topic,
+            earnedMarks,
+            totalMarks,
+            attempts: 1,
+            lastPracticedAt: Date.now(),
+          },
+        ];
+    await handleUpdateAppSettings({ topicPerformance: next });
   };
 
   const handleCreateItem = async (payload: NewItemPayload) => {
@@ -548,6 +655,7 @@ export function App() {
               subjects: ['Mathematics', 'Chemistry', 'Physics', 'Biology'],
             }
           }
+          topicPerformance={appSettings.topicPerformance ?? []}
           gamification={
             appSettings.gamification ?? {
               xp: 120,
@@ -737,6 +845,8 @@ export function App() {
             if (quizDone) nextGam.quizzesCompleted += 1;
             await handleUpdateAppSettings({ gamification: nextGam });
           }}
+          onOpenDirectOfficialExam={handleOpenDirectOfficialExam}
+          onRecordTopicPerformance={handleRecordTopicPerformance}
           onNotify={notify}
         />
       )}

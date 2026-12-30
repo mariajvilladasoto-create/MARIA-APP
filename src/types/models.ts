@@ -462,6 +462,16 @@ export interface StudyGamification {
   quizzesCompleted: number;
 }
 
+export interface TopicPerformanceRecord {
+  id: string; // `${subject}::${topic}`
+  subject: string;
+  topic: string;
+  earnedMarks: number;
+  totalMarks: number;
+  attempts: number;
+  lastPracticedAt: number;
+}
+
 export interface AppSettings {
   id: 'app-settings';
   language: Language;
@@ -474,6 +484,7 @@ export interface AppSettings {
   quickWidths: [number, number, number];
   studentProfile?: StudentProfile;
   gamification?: StudyGamification;
+  topicPerformance?: TopicPerformanceRecord[];
 }
 
 export interface SelectionState {

@@ -41,6 +41,7 @@ import type {
   StudentProfile,
   StudyGamification,
   StudyPlan,
+  TopicPerformanceRecord,
 } from '../../types/models';
 import { t } from '../../i18n/translations';
 import { NotebookCover } from '../../templates/covers';
@@ -49,7 +50,7 @@ import { ExamHubView } from './ExamHubView';
 import { SaveMyExamsView } from '../Revision/SaveMyExamsView';
 import { MemoraeView } from '../Memorae/MemoraeView';
 import { KnowunityView } from '../Knowunity/KnowunityView';
-import type { OfficialPaperSpec } from '../../data/pmtCatalog';
+import type { DirectOfficialSession, OfficialPaperSpec } from '../../data/pmtCatalog';
 
 export type LibrarySection =
   | 'documents'
@@ -65,6 +66,7 @@ interface LibraryViewProps {
   lang: Language;
   customAiLanguage?: string;
   studentProfile: StudentProfile;
+  topicPerformance: TopicPerformanceRecord[];
   gamification: StudyGamification;
   aiSettings: AISettings;
   onEditProfile: () => void;
@@ -116,6 +118,8 @@ interface LibraryViewProps {
   onSaveKnow: (know: KnowCard) => Promise<void>;
   onCreateDeckFromAI: (title: string, cards: Array<Pick<Flashcard, 'frontText' | 'backText'>>) => Promise<void>;
   onAwardXp: (xp: number, quizDone?: boolean) => Promise<void>;
+  onOpenDirectOfficialExam: (paper: OfficialPaperSpec, session: DirectOfficialSession) => Promise<void>;
+  onRecordTopicPerformance: (subject: string, topic: string, earnedMarks: number, totalMarks: number) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -123,6 +127,7 @@ export function LibraryView({
   lang,
   customAiLanguage,
   studentProfile,
+  topicPerformance,
   gamification,
   aiSettings,
   onEditProfile,
@@ -171,6 +176,8 @@ export function LibraryView({
   onSaveKnow,
   onCreateDeckFromAI,
   onAwardXp,
+  onOpenDirectOfficialExam,
+  onRecordTopicPerformance,
   onNotify,
 }: LibraryViewProps) {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
@@ -586,6 +593,7 @@ export function LibraryView({
               documents={documents}
               onOpenDocument={onOpenDocument}
               onCreateExam={(prefill) => onNewClick('exam', prefill)}
+              onOpenDirectOfficialExam={onOpenDirectOfficialExam}
               onUpdateExamMastery={onUpdateExamMastery}
             />
           ) : activeSection === 'revision' ? (
@@ -593,6 +601,7 @@ export function LibraryView({
               lang={lang}
               customAiLanguage={customAiLanguage}
               studentProfile={studentProfile}
+              topicPerformance={topicPerformance}
               aiSettings={aiSettings}
               revisionNotes={revisionNotes}
               studyPlans={studyPlans}
@@ -605,6 +614,8 @@ export function LibraryView({
               onCreateDeckFromNote={onCreateDeckFromNote}
               onOpenDocument={onOpenDocument}
               onCreateExam={(prefill) => onNewClick('exam', prefill)}
+              onOpenDirectOfficialExam={onOpenDirectOfficialExam}
+              onRecordTopicPerformance={onRecordTopicPerformance}
               onNotify={onNotify}
             />
           ) : activeSection === 'knowunity' ? (

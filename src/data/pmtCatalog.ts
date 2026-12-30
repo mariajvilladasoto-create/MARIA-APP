@@ -1,5 +1,11 @@
 import type { ExamBoard, ExamLevel } from '../types/models';
 
+export interface DirectOfficialSession {
+  label: string;
+  qpPdfUrl: string;
+  msPdfUrl: string;
+}
+
 export interface OfficialPaperSpec {
   id: string;
   title: string;
@@ -10,6 +16,7 @@ export interface OfficialPaperSpec {
   durationMinutes: number;
   maxMarks: number;
   sessions: string[];
+  directSessions?: DirectOfficialSession[];
   hasModelAnswers?: boolean;
   hasVideoSolutions?: boolean;
   pmtUrl: string;
@@ -108,7 +115,19 @@ export function getOfficialPapersForProfile(
           subject: 'Mathematics',
           durationMinutes: 120,
           maxMarks: 100,
-          sessions: ['June 2025', 'June 2024', 'June 2023', 'June 2022', 'Oct 2021'],
+          sessions: ['June 2024', 'June 2023', 'June 2022', 'Oct 2021'],
+          directSessions: [
+            {
+              label: 'June 2024',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-1/QP/June%202024%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-1/MS/June%202024%20MS.pdf',
+            },
+            {
+              label: 'June 2023',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-1/QP/June%202023%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-1/MS/June%202023%20MS.pdf',
+            },
+          ],
           hasModelAnswers: true,
           hasVideoSolutions: true,
           pmtUrl: base,
@@ -123,7 +142,14 @@ export function getOfficialPapersForProfile(
           subject: 'Mathematics',
           durationMinutes: 120,
           maxMarks: 100,
-          sessions: ['June 2025', 'June 2024', 'June 2023', 'June 2022'],
+          sessions: ['June 2024', 'June 2023', 'June 2022'],
+          directSessions: [
+            {
+              label: 'June 2024',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/QP/June%202024%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/MS/June%202024%20MS.pdf',
+            },
+          ],
           hasModelAnswers: true,
           hasVideoSolutions: true,
           pmtUrl: base,
@@ -138,7 +164,14 @@ export function getOfficialPapersForProfile(
           subject: 'Mathematics',
           durationMinutes: 120,
           maxMarks: 100,
-          sessions: ['June 2025', 'June 2024', 'June 2023', 'June 2022'],
+          sessions: ['June 2024', 'June 2023', 'June 2022'],
+          directSessions: [
+            {
+              label: 'June 2024',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/QP/June%202024%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/MS/June%202024%20MS.pdf',
+            },
+          ],
           hasModelAnswers: true,
           hasVideoSolutions: true,
           pmtUrl: base,
@@ -157,7 +190,14 @@ export function getOfficialPapersForProfile(
           subject: 'Mathematics',
           durationMinutes: 120,
           maxMarks: 100,
-          sessions: ['June 2025', 'June 2024', 'June 2023', 'June 2022'],
+          sessions: ['June 2024', 'June 2023', 'June 2022'],
+          directSessions: [
+            {
+              label: 'June 2024',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/QP/June%202024%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/MS/June%202024%20MS.pdf',
+            },
+          ],
           hasModelAnswers: true,
           pmtUrl: base,
         },
@@ -170,7 +210,14 @@ export function getOfficialPapersForProfile(
           subject: 'Mathematics',
           durationMinutes: 75,
           maxMarks: 60,
-          sessions: ['June 2025', 'June 2024', 'June 2023', 'June 2022'],
+          sessions: ['June 2024', 'June 2023', 'June 2022'],
+          directSessions: [
+            {
+              label: 'June 2024',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/QP/June%202024%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/Edexcel/Paper-2/MS/June%202024%20MS.pdf',
+            },
+          ],
           hasModelAnswers: true,
           pmtUrl: base,
         },
@@ -187,7 +234,14 @@ export function getOfficialPapersForProfile(
           subject: 'Mathematics',
           durationMinutes: 120,
           maxMarks: 100,
-          sessions: ['June 2025', 'June 2024', 'Jan 2023 (R)', 'Nov 2023'],
+          sessions: ['June 2024', 'Jan 2023 (R)', 'Nov 2023'],
+          directSessions: [
+            {
+              label: 'June 2024',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/GCSE/Past-Papers/Edexcel-IGCSE-A/Paper-1H/QP/June%202024%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/GCSE/Past-Papers/Edexcel-IGCSE-A/Paper-1H/MS/June%202024%20MS.pdf',
+            },
+          ],
           pmtUrl: `${PMT_BASE}/past-papers/gcse-maths/edexcel-igcse-a-paper-1/`,
         },
         {
@@ -215,7 +269,14 @@ export function getOfficialPapersForProfile(
           subject: 'Mathematics',
           durationMinutes: 110,
           maxMarks: 75,
-          sessions: ['June 2025 (v1/v2)', 'June 2024 (v2)', 'Nov 2024', 'March 2024'],
+          sessions: ['June 2024 (v2)', 'Nov 2024', 'March 2024'],
+          directSessions: [
+            {
+              label: 'June 2024 (v2)',
+              qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/CIE/CAIE/Pure-1/QP/June%202024%20(v2)%20QP.pdf',
+              msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Maths/A-level/Papers/CIE/CAIE/Pure-1/MS/June%202024%20(v2)%20MS.pdf',
+            },
+          ],
           pmtUrl: `${PMT_BASE}/a-level-maths-papers/cie-paper-1/`,
           formulaSheetNote: 'Formulae List MF19',
         },
@@ -335,7 +396,17 @@ export function getOfficialPapersForProfile(
       subject,
       durationMinutes: isAS ? 90 : 105,
       maxMarks: isAS ? 80 : 90,
-      sessions: ['June 2025', 'June 2024', 'June 2023', 'June 2022'],
+      sessions: ['June 2024', 'June 2023', 'June 2022'],
+      directSessions:
+        board === 'Pearson Edexcel' && slug === 'physics' && !isAS
+          ? [
+              {
+                label: 'June 2024',
+                qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Physics/A-level/Past-Papers/Edexcel/Paper-1/QP/June%202024%20QP.pdf',
+                msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Physics/A-level/Past-Papers/Edexcel/Paper-1/MS/June%202024%20MS.pdf',
+              },
+            ]
+          : undefined,
       hasModelAnswers: board === 'Pearson Edexcel' && slug === 'physics',
       pmtUrl:
         slug === 'maths'
@@ -352,7 +423,17 @@ export function getOfficialPapersForProfile(
       subject,
       durationMinutes: isAS ? 90 : 105,
       maxMarks: isAS ? 80 : 90,
-      sessions: ['June 2025', 'June 2024', 'June 2023', 'June 2022'],
+      sessions: ['June 2024', 'June 2023', 'June 2022'],
+      directSessions:
+        board === 'Pearson Edexcel' && slug === 'physics' && !isAS
+          ? [
+              {
+                label: 'June 2024',
+                qpPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Physics/A-level/Past-Papers/Edexcel/Paper-2/QP/June%202024%20QP.pdf',
+                msPdfUrl: 'https://pmt.physicsandmathstutor.com/download/Physics/A-level/Past-Papers/Edexcel/Paper-2/MS/June%202024%20MS.pdf',
+              },
+            ]
+          : undefined,
       pmtUrl:
         slug === 'maths'
           ? hubUrl

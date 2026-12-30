@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Clock, ExternalLink, Landmark, Plus, Sparkles, Upload } from 'lucide-react';
+import { Award, CheckCircle2, Clock, ExternalLink, Landmark, Loader2, Plus, Sparkles, Upload, Zap } from 'lucide-react';
 import type {
   DocumentItem,
   ExamLevel,
@@ -12,6 +12,7 @@ import { computeExamStats, formatDuration, masteryInfo, medalInfo } from '../../
 import {
   getOfficialPapersForProfile,
   getPmtPastPapersHubUrl,
+  type DirectOfficialSession,
   type OfficialPaperSpec,
 } from '../../data/pmtCatalog';
 
@@ -21,6 +22,7 @@ interface ExamHubViewProps {
   documents: DocumentItem[];
   onOpenDocument: (docId: string) => void;
   onCreateExam: (prefill?: OfficialPaperSpec) => void;
+  onOpenDirectOfficialExam: (paper: OfficialPaperSpec, session: DirectOfficialSession) => Promise<void>;
   onUpdateExamMastery: (doc: DocumentItem, status: 'pending' | 'completed', mastery?: ExamMasteryRating) => void;
 }
 
@@ -30,11 +32,14 @@ export function ExamHubView({
   documents,
   onOpenDocument,
   onCreateExam,
+  onOpenDirectOfficialExam,
   onUpdateExamMastery,
 }: ExamHubViewProps) {
   const [levelFilter, setLevelFilter] = useState<'ALL' | ExamLevel>('ALL');
   const [tab, setTab] = useState<'official' | 'pending' | 'completed'>('official');
   const [masteryFilter, setMasteryFilter] = useState<'ALL' | ExamMasteryRating>('ALL');
+  const [loadingPaperId, setLoadingPaperId] = useState<string | null>(null);
+  const [selectedSessionIdx, setSelectedSessionIdx] = useState<Record<string, number>>({});
   const subjects = studentProfile.subjects.length
     ? studentProfile.subjects
     : ['Mathematics', 'Chemistry', 'Physics', 'Biology'];
@@ -192,23 +197,58 @@ export function ExamHubView({
                 {p.formulaSheetNote && (
                   <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>📐 Incluye: {p.formulaSheetNote}</div>
                 )}
-                <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 6, flexWrap: 'wrap' }}>
+
+                {p.directSessions && p.directSessions.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
+                    <select
+                      className="field-select"
+                      aria-label={`Sesión oficial ${p.paperCode}`}
+                      style={{ minHeight: 34, padding: '0 8px', fontSize: 12 }}
+                      value={selectedSessionIdx[p.id] ?? 0}
+                      onChange={(e) => setSelectedSessionIdx((prev) => ({ ...prev, [p.id]: Number(e.target.value) }))}
+                    >
+                      {p.directSessions.map((ds, idx) => (
+                        <option key={ds.label} value={idx}>{ds.label}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={loadingPaperId === p.id}
+                      style={{ flex: 1, minHeight: 34, fontSize: 12, background: '#16A34A' }}
+                      onClick={async () => {
+                        const sess = p.directSessions![selectedSessionIdx[p.id] ?? 0];
+                        setLoadingPaperId(p.id);
+                        try {
+                          await onOpenDirectOfficialExam(p, sess);
+                        } finally {
+                          setLoadingPaperId(null);
+                        }
+                      }}
+                    >
+                      {loadingPaperId === p.id ? <Loader2 size={13} /> : <Zap size={13} />}
+                      <span>{loadingPaperId === p.id ? 'Descargando QP + MS...' : 'Abrir Examen Oficial ahora'}</span>
+                    </button>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4, flexWrap: 'wrap' }}>
                   <a
                     href={p.pmtUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="btn-secondary"
-                    style={{ flex: 1, minHeight: 34, fontSize: 12, textDecoration: 'none', justifyContent: 'center' }}
+                    style={{ flex: 1, minHeight: 32, fontSize: 11.5, textDecoration: 'none', justifyContent: 'center' }}
                   >
-                    <ExternalLink size={13} /> Abrir QP + MS en PMT
+                    <ExternalLink size={12} /> Ver en PMT
                   </a>
                   <button
                     type="button"
-                    className="btn-primary"
-                    style={{ flex: 1, minHeight: 34, fontSize: 12 }}
+                    className="btn-secondary"
+                    style={{ flex: 1, minHeight: 32, fontSize: 11.5 }}
                     onClick={() => onCreateExam(p)}
                   >
-                    <Upload size={13} /> Cargar QP + MS aquí
+                    <Upload size={12} /> Subir PDF propio
                   </button>
                 </div>
               </article>

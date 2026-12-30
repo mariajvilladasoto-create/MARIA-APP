@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  BarChart3,
   BellPlus,
   BookOpen,
   CalendarDays,
@@ -7,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -14,11 +16,13 @@ import {
   GraduationCap,
   Landmark,
   Layers,
+  Loader2,
   Plus,
   Sparkles,
   Target,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type {
@@ -30,6 +34,7 @@ import type {
   StudentProfile,
   StudyPlan,
   TopicDifficulty,
+  TopicPerformanceRecord,
 } from '../../types/models';
 import { resolveAiLanguageLabel } from '../../i18n/translations';
 import {
@@ -39,17 +44,22 @@ import {
 import {
   getOfficialPapersForProfile,
   getPmtRevisionBoardUrl,
+  type DirectOfficialSession,
   type OfficialPaperSpec,
 } from '../../data/pmtCatalog';
 import { masteryInfo } from '../../engine/examEngine';
 import { buildRevisionNotePrompt, generateStudyPlanSessions } from '../../engine/studyPlanEngine';
+import { triggerBlobDownload } from '../../engine/pdfService';
 import { callAIWithMeta, hasActiveAIKey } from '../../services/aiClient';
 import { MarkdownView } from '../common/MarkdownView';
+import { TargetTestRunner } from './TargetTestRunner';
+import { StrengthsDashboard } from './StrengthsDashboard';
 
 interface SaveMyExamsViewProps {
   lang: Language;
   customAiLanguage?: string;
   studentProfile: StudentProfile;
+  topicPerformance: TopicPerformanceRecord[];
   aiSettings: AISettings;
   revisionNotes: RevisionNote[];
   studyPlans: StudyPlan[];
@@ -62,6 +72,8 @@ interface SaveMyExamsViewProps {
   onCreateDeckFromNote: (note: RevisionNote) => Promise<void>;
   onOpenDocument: (docId: string) => void;
   onCreateExam: (prefill?: OfficialPaperSpec) => void;
+  onOpenDirectOfficialExam: (paper: OfficialPaperSpec, session: DirectOfficialSession) => Promise<void>;
+  onRecordTopicPerformance: (subject: string, topic: string, earnedMarks: number, totalMarks: number) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -75,6 +87,7 @@ export function SaveMyExamsView({
   lang,
   customAiLanguage,
   studentProfile,
+  topicPerformance,
   aiSettings,
   revisionNotes,
   studyPlans,
@@ -87,6 +100,8 @@ export function SaveMyExamsView({
   onCreateDeckFromNote,
   onOpenDocument,
   onCreateExam,
+  onOpenDirectOfficialExam,
+  onRecordTopicPerformance,
   onNotify,
 }: SaveMyExamsViewProps) {
   const subjects = studentProfile.subjects.length
@@ -94,7 +109,9 @@ export function SaveMyExamsView({
     : ['Mathematics', 'Chemistry', 'Physics', 'Biology'];
 
   const [activeSubject, setActiveSubject] = useState<string>(subjects[0]);
-  const [innerTab, setInnerTab] = useState<'notes' | 'questions' | 'papers' | 'plan'>('notes');
+  const [innerTab, setInnerTab] = useState<'notes' | 'questions' | 'target-test' | 'strengths' | 'papers' | 'plan'>('notes');
+  const [focusTopicForTarget, setFocusTopicForTarget] = useState<string | undefined>(undefined);
+  const [loadingPaperId, setLoadingPaperId] = useState<string | null>(null);
   const [difficultyFilter, setDifficultyFilter] = useState<'all' | TopicDifficulty>('all');
 
   const safeSubject = subjects.includes(activeSubject) ? activeSubject : subjects[0];
@@ -478,7 +495,7 @@ Evalúa exactamente:
 
         {/* Right: 4-Tab Content Workspace */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-          {/* 4 SaveMyExams / PMT Tabs */}
+          {/* 6 SaveMyExams Pro / PMT Tabs */}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button type="button" className="pencil-badge" aria-pressed={innerTab === 'notes'} onClick={() => setInnerTab('notes')} style={{ minHeight: 34, fontSize: 12.5 }}>
               <BookOpen size={14} /> Revision Notes
@@ -486,8 +503,14 @@ Evalúa exactamente:
             <button type="button" className="pencil-badge" aria-pressed={innerTab === 'questions'} onClick={() => setInnerTab('questions')} style={{ minHeight: 34, fontSize: 12.5 }}>
               <Target size={14} /> Topic Questions ({allQuestions.length})
             </button>
+            <button type="button" className="pencil-badge" aria-pressed={innerTab === 'target-test'} onClick={() => setInnerTab('target-test')} style={{ minHeight: 34, fontSize: 12.5 }}>
+              <Zap size={14} /> Target Tests (Pro)
+            </button>
+            <button type="button" className="pencil-badge" aria-pressed={innerTab === 'strengths'} onClick={() => setInnerTab('strengths')} style={{ minHeight: 34, fontSize: 12.5 }}>
+              <BarChart3 size={14} /> Strengths &amp; Weaknesses
+            </button>
             <button type="button" className="pencil-badge" aria-pressed={innerTab === 'papers'} onClick={() => setInnerTab('papers')} style={{ minHeight: 34, fontSize: 12.5 }}>
-              <FileText size={14} /> Past Papers ({subjectExams.length})
+              <FileText size={14} /> Past Papers ({officialSubjectPapers.length})
             </button>
             <button type="button" className="pencil-badge" aria-pressed={innerTab === 'plan'} onClick={() => setInnerTab('plan')} style={{ minHeight: 34, fontSize: 12.5 }}>
               <CalendarDays size={14} /> Study Plan ({studyPlans.length})
@@ -540,6 +563,21 @@ Evalúa exactamente:
                     }
                   >
                     <Layers size={14} /> Flashcards
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ minHeight: 34, fontSize: 12.5 }}
+                    onClick={() => {
+                      const mdDoc = `# ${activeSubtopic.subtopic.title} (${studentProfile.board} ${studentProfile.level})\n\n${currentContentMd}\n\n## Examiner Tips\n${activeSubtopic.subtopic.examinerTips.map((x) => `- ${x}`).join('\n')}`;
+                      triggerBlobDownload(
+                        new Blob([mdDoc], { type: 'text/markdown;charset=utf-8' }),
+                        `${activeSubtopic.subtopic.code}-${safeSubject}.md`
+                      );
+                      onNotify('📥 Apunte descargado.');
+                    }}
+                  >
+                    <Download size={14} /> Descargar
                   </button>
                 </div>
               </div>
@@ -738,6 +776,34 @@ Evalúa exactamente:
             </div>
           )}
 
+          {/* TAB: TARGET TESTS & SPECIFIC QUESTIONS (SAVE MY EXAMS PRO) */}
+          {innerTab === 'target-test' && (
+            <TargetTestRunner
+              lang={lang}
+              customAiLanguage={customAiLanguage}
+              studentProfile={studentProfile}
+              subject={safeSubject}
+              aiSettings={aiSettings}
+              initialFocusTopic={focusTopicForTarget}
+              onRecordTopicPerformance={onRecordTopicPerformance}
+              onNotify={onNotify}
+            />
+          )}
+
+          {/* TAB: STRENGTHS & WEAKNESSES (SAVE MY EXAMS PRO) */}
+          {innerTab === 'strengths' && (
+            <StrengthsDashboard
+              subject={safeSubject}
+              performance={topicPerformance}
+              revisionNotes={revisionNotes}
+              examDocuments={examDocuments}
+              onPracticeWeakTopic={(topic) => {
+                setFocusTopicForTarget(topic);
+                setInnerTab('target-test');
+              }}
+            />
+          )}
+
           {/* TAB 3: PAST PAPERS (PMT STYLE) */}
           {innerTab === 'papers' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -759,12 +825,31 @@ Evalúa exactamente:
                     </div>
                     <strong style={{ fontSize: 13.5 }}>{p.title}</strong>
                     <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{p.sessions.join(' · ')}</div>
+                    {p.directSessions && p.directSessions.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={loadingPaperId === p.id}
+                        style={{ minHeight: 32, fontSize: 11.5, background: '#16A34A', marginTop: 4 }}
+                        onClick={async () => {
+                          setLoadingPaperId(p.id);
+                          try {
+                            await onOpenDirectOfficialExam(p, p.directSessions![0]);
+                          } finally {
+                            setLoadingPaperId(null);
+                          }
+                        }}
+                      >
+                        {loadingPaperId === p.id ? <Loader2 size={12} /> : <Zap size={12} />}
+                        <span>{loadingPaperId === p.id ? 'Cargando PDF...' : `Abrir ${p.directSessions[0].label} ahora`}</span>
+                      </button>
+                    )}
                     <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
                       <a href={p.pmtUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary" style={{ flex: 1, minHeight: 30, fontSize: 11.5, textDecoration: 'none', justifyContent: 'center' }}>
                         <ExternalLink size={12} /> PMT QP/MS
                       </a>
-                      <button type="button" className="btn-primary" style={{ flex: 1, minHeight: 30, fontSize: 11.5 }} onClick={() => onCreateExam(p)}>
-                        <Upload size={12} /> Cargar aquí
+                      <button type="button" className="btn-secondary" style={{ flex: 1, minHeight: 30, fontSize: 11.5 }} onClick={() => onCreateExam(p)}>
+                        <Upload size={12} /> Subir PDF
                       </button>
                     </div>
                   </article>
