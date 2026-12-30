@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Play, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { FilePlus2, Mic, Play, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type { AISettings, AudioClip, Language } from '../../types/models';
-import { t } from '../../i18n/translations';
+import { resolveAiLanguageLabel, t } from '../../i18n/translations';
 import { db } from '../../db/database';
-import { callAI, hasActiveAIKey } from '../../services/aiClient';
+import { analyzeAudioStudyPack, hasActiveAIKey } from '../../services/aiClient';
+import { MarkdownView, markdownToPlainText } from '../common/MarkdownView';
 
 interface AudioRecorderBarProps {
   lang: Language;
+  customAiLanguage?: string;
   documentId: string;
   activePageId: string;
   pageNumber: number;
   clips: AudioClip[];
   aiSettings: AISettings;
   onClipsChanged: () => void;
+  onInsertTextToPage?: (text: string) => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }
@@ -33,24 +36,29 @@ function getSupportedAudioMime(): string {
 
 export function AudioRecorderBar({
   lang,
+  customAiLanguage,
   documentId,
   activePageId,
   pageNumber,
   clips,
   aiSettings,
   onClipsChanged,
+  onInsertTextToPage,
   onClose,
   onNotify,
 }: AudioRecorderBarProps) {
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const [transcribingId, setTranscribingId] = useState<string | null>(null);
+  const [autoAnalyze, setAutoAnalyze] = useState(true);
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [playingUrl, setPlayingUrl] = useState<string | null>(null);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
+  const autoAnalyzeRef = useRef(autoAnalyze);
+  autoAnalyzeRef.current = autoAnalyze;
 
   useEffect(() => {
     return () => {
@@ -58,6 +66,39 @@ export function AudioRecorderBar({
       if (playingUrl) URL.revokeObjectURL(playingUrl);
     };
   }, [playingUrl]);
+
+  const analyzeClip = async (clip: AudioClip) => {
+    if (!hasActiveAIKey(aiSettings) || aiSettings.provider !== 'gemini') {
+      onNotify('Configura una API Key de Google Gemini en Ajustes → IA para generar transcripción, resumen, esquema e ideas clave.');
+      return;
+    }
+    setAnalyzingId(clip.id);
+    try {
+      const rec = await db.blobs.get(clip.blobId);
+      if (!rec) return;
+      const bytes = new Uint8Array(rec.data);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      const b64 = btoa(bin);
+      const targetLanguage = resolveAiLanguageLabel(lang, customAiLanguage);
+      const pack = await analyzeAudioStudyPack(aiSettings, b64, clip.mimeType, targetLanguage);
+      await db.audioClips.update(clip.id, {
+        transcript: pack.transcript,
+        summary: pack.summary,
+        outline: pack.outline,
+        keyIdeas: pack.keyIdeas,
+        studyPackMarkdown: pack.studyPackMarkdown,
+      });
+      onClipsChanged();
+      onNotify('Paquete de estudio generado: Transcripción, Resumen, Esquema e Ideas clave.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Error al analizar audio');
+    } finally {
+      setAnalyzingId(null);
+    }
+  };
 
   const startRec = async () => {
     try {
@@ -80,7 +121,7 @@ export function AudioRecorderBar({
         const blobId = uuidv4();
         const durationSec = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
         await db.blobs.put({ id: blobId, mimeType: finalMime, data: arrayBuf });
-        await db.audioClips.put({
+        const clip: AudioClip = {
           id: uuidv4(),
           documentId,
           pageId: activePageId,
@@ -89,9 +130,14 @@ export function AudioRecorderBar({
           mimeType: finalMime,
           durationSec,
           createdAt: Date.now(),
-        });
+        };
+        await db.audioClips.put(clip);
         onClipsChanged();
         onNotify('Audio guardado en esta página.');
+
+        if (autoAnalyzeRef.current && hasActiveAIKey(aiSettings) && aiSettings.provider === 'gemini') {
+          await analyzeClip(clip);
+        }
       };
       startTimeRef.current = Date.now();
       setElapsed(0);
@@ -102,7 +148,7 @@ export function AudioRecorderBar({
       rec.start();
       setRecording(true);
     } catch {
-      onNotify('Permiso de micrófono denegado en Safari.');
+      onNotify('Permiso de micrófono denegado en el navegador.');
     }
   };
 
@@ -127,35 +173,6 @@ export function AudioRecorderBar({
     await db.blobs.delete(clip.blobId);
     await db.audioClips.delete(clip.id);
     onClipsChanged();
-  };
-
-  const transcribeClip = async (clip: AudioClip) => {
-    if (!hasActiveAIKey(aiSettings) || aiSettings.provider !== 'gemini') {
-      onNotify('Configura una API Key de Google Gemini en Ajustes → IA para transcribir audio.');
-      return;
-    }
-    setTranscribingId(clip.id);
-    try {
-      const rec = await db.blobs.get(clip.blobId);
-      if (!rec) return;
-      const bytes = new Uint8Array(rec.data);
-      let bin = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
-      const b64 = btoa(bin);
-      const result = await callAI(aiSettings, {
-        audioBase64: b64,
-        audioMimeType: clip.mimeType,
-        prompt: 'Transcribe este audio fielmente y debajo añade 3 viñetas con las ideas clave.',
-      });
-      await db.audioClips.update(clip.id, { transcript: result });
-      onClipsChanged();
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Error al transcribir');
-    } finally {
-      setTranscribingId(null);
-    }
   };
 
   const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -186,8 +203,19 @@ export function AudioRecorderBar({
         )}
         {recording && <span className="rec-dot" aria-label="Grabando" />}
 
+        <button
+          type="button"
+          className="pencil-badge"
+          aria-pressed={autoAnalyze}
+          onClick={() => setAutoAnalyze((v) => !v)}
+          title="Al detener la grabación genera automáticamente Transcripción, Resumen, Esquema e Ideas clave"
+        >
+          <Sparkles size={13} aria-hidden="true" />
+          <span>{t(lang, 'audioAutoAnalyze')}</span>
+        </button>
+
         {playingUrl && (
-          <audio controls autoPlay src={playingUrl} style={{ height: 32, maxWidth: 280 }} />
+          <audio controls autoPlay src={playingUrl} style={{ height: 32, maxWidth: 260 }} />
         )}
 
         <button type="button" className="tab-close-btn" onClick={onClose} style={{ marginLeft: 'auto' }} aria-label={t(lang, 'close')}>
@@ -196,36 +224,51 @@ export function AudioRecorderBar({
       </div>
 
       {clips.length === 0 ? (
-        <div style={{ fontSize: 12.5, color: 'var(--text-tertiary)' }}>{t(lang, 'audioEmpty')}</div>
+        <div style={{ fontSize: 12.5, color: 'var(--text-tertiary)' }}>
+          {t(lang, 'audioEmpty')} · Al terminar genera automáticamente <strong>Transcripción, Resumen, Esquema e Ideas clave</strong>.
+        </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 150, overflowY: 'auto' }}>
-          {clips.map((c) => (
-            <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 10px', borderRadius: 10, background: 'var(--bg-app)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-                <button type="button" className="tool-btn" style={{ minInlineSize: 28, minBlockSize: 28 }} onClick={() => playClip(c)} aria-label="Play">
-                  <Play size={13} />
-                </button>
-                <strong style={{ flex: 1 }}>{c.title} · {fmt(c.durationSec)}</strong>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ minHeight: 26, fontSize: 11, padding: '0 8px' }}
-                  disabled={transcribingId === c.id}
-                  onClick={() => transcribeClip(c)}
-                >
-                  <Sparkles size={12} /> {transcribingId === c.id ? '...' : t(lang, 'audioTranscribe')}
-                </button>
-                <button type="button" className="tab-close-btn" onClick={() => deleteClip(c)} aria-label={t(lang, 'delete')}>
-                  <Trash2 size={13} />
-                </button>
-              </div>
-              {c.transcript && (
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', paddingLeft: 36 }}>
-                  {c.transcript}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 240, overflowY: 'auto' }}>
+          {clips.map((c) => {
+            const md = c.studyPackMarkdown || c.transcript;
+            return (
+              <div key={c.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 10, background: 'var(--bg-app)', border: '1px solid var(--border-subtle)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, flexWrap: 'wrap' }}>
+                  <button type="button" className="tool-btn" style={{ minInlineSize: 28, minBlockSize: 28 }} onClick={() => playClip(c)} aria-label="Play">
+                    <Play size={13} />
+                  </button>
+                  <strong style={{ flex: 1, minWidth: 120 }}>{c.title} · {fmt(c.durationSec)}</strong>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ minHeight: 26, fontSize: 11, padding: '0 8px' }}
+                    disabled={analyzingId === c.id}
+                    onClick={() => analyzeClip(c)}
+                  >
+                    <Sparkles size={12} /> {analyzingId === c.id ? 'Analizando...' : 'Transcribir + Resumen + Esquema'}
+                  </button>
+                  {md && onInsertTextToPage && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ minHeight: 26, fontSize: 11, padding: '0 8px', color: 'var(--accent)' }}
+                      onClick={() => onInsertTextToPage(markdownToPlainText(md))}
+                    >
+                      <FilePlus2 size={12} /> Insertar
+                    </button>
+                  )}
+                  <button type="button" className="tab-close-btn" onClick={() => deleteClip(c)} aria-label={t(lang, 'delete')}>
+                    <Trash2 size={13} />
+                  </button>
                 </div>
-              )}
-            </div>
-          ))}
+                {md && (
+                  <div style={{ fontSize: 12.5, color: 'var(--text-primary)', paddingLeft: 10, borderLeft: '3px solid var(--accent)' }}>
+                    <MarkdownView content={md} />
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

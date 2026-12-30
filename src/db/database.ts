@@ -8,9 +8,13 @@ import type {
   DocumentItem,
   FlashcardDeck,
   Folder,
+  MemoryBubble,
   PageData,
   PaperColor,
   PaperTemplateId,
+  ReminderItem,
+  RevisionNote,
+  StudyPlan,
 } from '../types/models';
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -85,6 +89,10 @@ export class MariaDatabase extends Dexie {
   audioClips!: Table<AudioClip, string>;
   decks!: Table<FlashcardDeck, string>;
   settings!: Table<AppSettings, string>;
+  revisionNotes!: Table<RevisionNote, string>;
+  studyPlans!: Table<StudyPlan, string>;
+  reminders!: Table<ReminderItem, string>;
+  memoryBubbles!: Table<MemoryBubble, string>;
 
   constructor() {
     super('MariaAppDB_v1');
@@ -96,6 +104,19 @@ export class MariaDatabase extends Dexie {
       audioClips: 'id, documentId, pageId, createdAt',
       decks: 'id, updatedAt',
       settings: 'id',
+    });
+    this.version(2).stores({
+      folders: 'id, parentId, trashedAt, updatedAt',
+      documents: 'id, folderId, type, favorite, trashedAt, updatedAt',
+      pages: 'id, documentId, [documentId+order], bookmarked',
+      blobs: 'id',
+      audioClips: 'id, documentId, pageId, createdAt',
+      decks: 'id, updatedAt',
+      settings: 'id',
+      revisionNotes: 'id, level, board, subject, confidence, updatedAt',
+      studyPlans: 'id, level, examDateISO, updatedAt',
+      reminders: 'id, dueAt, completed, category, createdAt',
+      memoryBubbles: 'id, createdAt',
     });
   }
 }
@@ -314,7 +335,7 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
 }
 
 export interface BackupPayload {
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   folders: Folder[];
   documents: DocumentItem[];
@@ -323,10 +344,26 @@ export interface BackupPayload {
   decks: FlashcardDeck[];
   settings: AppSettings[];
   blobs: Array<{ id: string; mimeType: string; dataBase64: string }>;
+  revisionNotes?: RevisionNote[];
+  studyPlans?: StudyPlan[];
+  reminders?: ReminderItem[];
+  memoryBubbles?: MemoryBubble[];
 }
 
 export async function exportFullBackup(): Promise<string> {
-  const [folders, documents, pages, audioClips, decks, settings, rawBlobs] = await Promise.all([
+  const [
+    folders,
+    documents,
+    pages,
+    audioClips,
+    decks,
+    settings,
+    rawBlobs,
+    revisionNotes,
+    studyPlans,
+    reminders,
+    memoryBubbles,
+  ] = await Promise.all([
     db.folders.toArray(),
     db.documents.toArray(),
     db.pages.toArray(),
@@ -334,6 +371,10 @@ export async function exportFullBackup(): Promise<string> {
     db.decks.toArray(),
     db.settings.toArray(),
     db.blobs.toArray(),
+    db.revisionNotes.toArray(),
+    db.studyPlans.toArray(),
+    db.reminders.toArray(),
+    db.memoryBubbles.toArray(),
   ]);
   const payload: BackupPayload = {
     version: 1,
@@ -349,18 +390,34 @@ export async function exportFullBackup(): Promise<string> {
       mimeType: b.mimeType,
       dataBase64: arrayBufferToBase64(b.data),
     })),
+    revisionNotes,
+    studyPlans,
+    reminders,
+    memoryBubbles,
   };
   return JSON.stringify(payload);
 }
 
 export async function importFullBackup(jsonText: string): Promise<{ docs: number; pages: number }> {
   const data = JSON.parse(jsonText) as Partial<BackupPayload>;
-  if (!data || data.version !== 1 || !Array.isArray(data.documents)) {
+  if (!data || (data.version !== 1 && data.version !== 2) || !Array.isArray(data.documents)) {
     throw new Error('Archivo de respaldo inválido.');
   }
   await db.transaction(
     'rw',
-    [db.folders, db.documents, db.pages, db.audioClips, db.decks, db.settings, db.blobs],
+    [
+      db.folders,
+      db.documents,
+      db.pages,
+      db.audioClips,
+      db.decks,
+      db.settings,
+      db.blobs,
+      db.revisionNotes,
+      db.studyPlans,
+      db.reminders,
+      db.memoryBubbles,
+    ],
     async () => {
       if (Array.isArray(data.folders) && data.folders.length) await db.folders.bulkPut(data.folders);
       if (Array.isArray(data.documents) && data.documents.length) await db.documents.bulkPut(data.documents);
@@ -368,6 +425,18 @@ export async function importFullBackup(jsonText: string): Promise<{ docs: number
       if (Array.isArray(data.audioClips) && data.audioClips.length) await db.audioClips.bulkPut(data.audioClips);
       if (Array.isArray(data.decks) && data.decks.length) await db.decks.bulkPut(data.decks);
       if (Array.isArray(data.settings) && data.settings.length) await db.settings.bulkPut(data.settings);
+      if (Array.isArray(data.revisionNotes) && data.revisionNotes.length) {
+        await db.revisionNotes.bulkPut(data.revisionNotes);
+      }
+      if (Array.isArray(data.studyPlans) && data.studyPlans.length) {
+        await db.studyPlans.bulkPut(data.studyPlans);
+      }
+      if (Array.isArray(data.reminders) && data.reminders.length) {
+        await db.reminders.bulkPut(data.reminders);
+      }
+      if (Array.isArray(data.memoryBubbles) && data.memoryBubbles.length) {
+        await db.memoryBubbles.bulkPut(data.memoryBubbles);
+      }
       if (Array.isArray(data.blobs) && data.blobs.length) {
         await db.blobs.bulkPut(
           data.blobs.map((b) => ({
@@ -686,4 +755,470 @@ export async function seedInitialWorkspaceIfEmpty(): Promise<void> {
     await db.pages.bulkPut([chemPage1, chemPage2, pYear, pMonth, pWeek, pDay, pFive, wbPage]);
     await db.decks.put(sampleDeck);
   });
+}
+
+export async function seedStudySuiteIfEmpty(): Promise<void> {
+  const now = Date.now();
+  const [existingExams, existingNotes, existingPlans, existingReminders] = await Promise.all([
+    db.documents.where('type').equals('exam').count(),
+    db.revisionNotes.count(),
+    db.studyPlans.count(),
+    db.reminders.count(),
+  ]);
+
+  if (existingExams === 0) {
+    // 1) Pending Exam: IGCSE Mathematics 0580/42
+    const exMathId = 'exam-igcse-maths-0580';
+    const exMathPage = createEmptyPage(exMathId, 0, 'grid', 'white', 768, 1024);
+    exMathPage.textBoxes = [
+      {
+        id: 'tb-ex-math-h',
+        x: 48,
+        y: 38,
+        width: 672,
+        height: 86,
+        text: 'Cambridge IGCSE Mathematics (0580/42) — Extended Paper 4\nTiempo oficial: 150 min · Puntuación máxima: 130 marks',
+        fontSize: 18,
+        fontFamily: 'system-ui, sans-serif',
+        color: '#0F172A',
+        bold: true,
+        italic: false,
+        bgColor: 'rgba(224,242,254,0.8)',
+      },
+      {
+        id: 'tb-ex-math-q1',
+        x: 48,
+        y: 146,
+        width: 672,
+        height: 150,
+        text: 'Q1 (a) Solve the equation 2x² - 7x - 15 = 0 by factorisation. [3 marks]\n\nQ1 (b) A car travels 240 km at an average speed of x km/h. Write down an expression for the time taken in hours. [1 mark]\n\nQ2 Solve the simultaneous equations: 3x + 2y = 12 and 5x - y = 7. [3 marks]',
+        fontSize: 15,
+        fontFamily: 'system-ui, sans-serif',
+        color: '#1E293B',
+        bold: false,
+        italic: false,
+        bgColor: 'transparent',
+      },
+    ];
+    const exMathDoc: DocumentItem = {
+      id: exMathId,
+      title: 'IGCSE Maths 0580/42 — Mock Extended',
+      type: 'exam',
+      folderId: null,
+      coverId: 'minimal-blue',
+      favorite: true,
+      createdAt: now - 500000,
+      updatedAt: now - 90000,
+      trashedAt: null,
+      outlines: [],
+      examMeta: {
+        level: 'IGCSE',
+        board: 'Cambridge (CAIE)',
+        subject: 'Mathematics',
+        paperCode: '0580/42/M/J/24',
+        yearSession: 'May/June 2024',
+        durationMinutes: 150,
+        maxMarks: 130,
+        status: 'pending',
+        medal: 'none',
+        attempts: [],
+      },
+    };
+
+    // 2) Completed (He sabido hacerlo + Gold Medal): AS Chemistry 9701/22
+    const exChemId = 'exam-as-chem-9701';
+    const exChemPage = createEmptyPage(exChemId, 0, 'lined-medium', 'white', 768, 1024);
+    exChemPage.textBoxes = [
+      {
+        id: 'tb-ex-chem-h',
+        x: 48,
+        y: 40,
+        width: 672,
+        height: 82,
+        text: 'Cambridge AS Level Chemistry (9701/22) — Structured Questions\nTiempo oficial: 75 min · 60 marks',
+        fontSize: 18,
+        fontFamily: 'system-ui, sans-serif',
+        color: '#0F172A',
+        bold: true,
+        italic: false,
+        bgColor: 'rgba(220,252,231,0.85)',
+      },
+      {
+        id: 'tb-ex-chem-a',
+        x: 48,
+        y: 140,
+        width: 672,
+        height: 120,
+        text: 'Q1: Explain why the first ionisation energy of aluminium is lower than magnesium. [2]\nMi respuesta: The outer electron in Al is in a 3p subshell which is higher in energy and more shielded than the 3s electron in Mg, so less energy is required to remove it.',
+        fontSize: 14.5,
+        fontFamily: 'system-ui, sans-serif',
+        color: '#1E293B',
+        bold: false,
+        italic: false,
+        bgColor: 'transparent',
+      },
+    ];
+    const exChemDoc: DocumentItem = {
+      id: exChemId,
+      title: 'AS Chemistry 9701/22 — Bonding & Energetics',
+      type: 'exam',
+      folderId: null,
+      coverId: 'lavender-atom',
+      favorite: true,
+      createdAt: now - 86400000 * 3,
+      updatedAt: now - 86400000 * 2,
+      trashedAt: null,
+      outlines: [],
+      examMeta: {
+        level: 'AS',
+        board: 'Cambridge (CAIE)',
+        subject: 'Chemistry',
+        paperCode: '9701/22/M/J/23',
+        yearSession: 'May/June 2023',
+        durationMinutes: 75,
+        maxMarks: 60,
+        status: 'completed',
+        mastery: 'mastered',
+        medal: 'gold',
+        attempts: [
+          {
+            id: 'att-chem-1',
+            mode: 'exam',
+            startedAt: now - 86400000 * 2 - 4100000,
+            finishedAt: now - 86400000 * 2,
+            elapsedSeconds: 4080,
+            targetSeconds: 4500,
+            medal: 'gold',
+            mastery: 'mastered',
+            estimatedScore: '54 / 60',
+            maxMarks: 60,
+            markSchemeFeedbackMarkdown:
+              '### Mark Scheme — 9701/22\n- **Q1 [2/2]:** Correctamente indicado **3p subshell** con mayor energía y mayor apantallamiento que **3s**.\n- **Consejo para Full Marks:** En cálculos de entalpía, incluye siempre el signo `+` o `-` y las unidades `kJ mol⁻¹` con **3 cifras significativas**.',
+          },
+        ],
+      },
+    };
+
+    // 3) Completed (Regular + Silver Medal): A-Level Physics 9702/42
+    const exPhysId = 'exam-alevel-phys-9702';
+    const exPhysPage = createEmptyPage(exPhysId, 0, 'grid', 'white', 768, 1024);
+    exPhysPage.textBoxes = [
+      {
+        id: 'tb-ex-phys-h',
+        x: 48,
+        y: 40,
+        width: 672,
+        height: 82,
+        text: 'Cambridge A-Level Physics (9702/42) — Fields & Quantum\nTiempo oficial: 120 min · 100 marks',
+        fontSize: 18,
+        fontFamily: 'system-ui, sans-serif',
+        color: '#0F172A',
+        bold: true,
+        italic: false,
+        bgColor: 'rgba(254,243,199,0.85)',
+      },
+    ];
+    const exPhysDoc: DocumentItem = {
+      id: exPhysId,
+      title: 'A-Level Physics 9702/42 — Gravitational Fields',
+      type: 'exam',
+      folderId: null,
+      coverId: 'midnight-ink',
+      favorite: false,
+      createdAt: now - 86400000 * 5,
+      updatedAt: now - 86400000 * 4,
+      trashedAt: null,
+      outlines: [],
+      examMeta: {
+        level: 'A-Level',
+        board: 'Cambridge (CAIE)',
+        subject: 'Physics',
+        paperCode: '9702/42/O/N/23',
+        yearSession: 'Oct/Nov 2023',
+        durationMinutes: 120,
+        maxMarks: 100,
+        status: 'completed',
+        mastery: 'regular',
+        medal: 'silver',
+        attempts: [
+          {
+            id: 'att-phys-1',
+            mode: 'exam',
+            startedAt: now - 86400000 * 4 - 7500000,
+            finishedAt: now - 86400000 * 4,
+            elapsedSeconds: 7500,
+            targetSeconds: 7200,
+            medal: 'silver',
+            mastery: 'regular',
+            estimatedScore: '68 / 100',
+            maxMarks: 100,
+          },
+        ],
+      },
+    };
+
+    // 4) Completed (No he sabido + Bronze Medal): IGCSE Biology 0610/41
+    const exBioId = 'exam-igcse-bio-0610';
+    const exBioPage = createEmptyPage(exBioId, 0, 'lined-medium', 'white', 768, 1024);
+    exBioPage.textBoxes = [
+      {
+        id: 'tb-ex-bio-h',
+        x: 48,
+        y: 40,
+        width: 672,
+        height: 82,
+        text: 'Cambridge IGCSE Biology (0610/41) — Genetics & Enzymes\nTiempo oficial: 75 min · 80 marks',
+        fontSize: 18,
+        fontFamily: 'system-ui, sans-serif',
+        color: '#0F172A',
+        bold: true,
+        italic: false,
+        bgColor: 'rgba(254,226,226,0.85)',
+      },
+    ];
+    const exBioDoc: DocumentItem = {
+      id: exBioId,
+      title: 'IGCSE Biology 0610/41 — Enzymes & Transport',
+      type: 'exam',
+      folderId: null,
+      coverId: 'botanical-sage',
+      favorite: false,
+      createdAt: now - 86400000 * 6,
+      updatedAt: now - 86400000 * 5,
+      trashedAt: null,
+      outlines: [],
+      examMeta: {
+        level: 'IGCSE',
+        board: 'Cambridge (CAIE)',
+        subject: 'Biology',
+        paperCode: '0610/41/M/J/23',
+        yearSession: 'May/June 2023',
+        durationMinutes: 75,
+        maxMarks: 80,
+        status: 'completed',
+        mastery: 'struggled',
+        medal: 'bronze',
+        attempts: [
+          {
+            id: 'att-bio-1',
+            mode: 'practice',
+            startedAt: now - 86400000 * 5 - 5100000,
+            finishedAt: now - 86400000 * 5,
+            elapsedSeconds: 5100,
+            targetSeconds: 4500,
+            medal: 'bronze',
+            mastery: 'struggled',
+            estimatedScore: '39 / 80',
+            maxMarks: 80,
+          },
+        ],
+      },
+    };
+
+    await db.transaction('rw', [db.documents, db.pages], async () => {
+      await db.documents.bulkPut([exMathDoc, exChemDoc, exPhysDoc, exBioDoc]);
+      await db.pages.bulkPut([exMathPage, exChemPage, exPhysPage, exBioPage]);
+    });
+  }
+
+  if (existingNotes === 0) {
+    const sampleNotes: RevisionNote[] = [
+      {
+        id: 'rev-as-chem-bonding',
+        level: 'AS',
+        board: 'Cambridge (CAIE)',
+        subject: 'Chemistry',
+        topic: '3. Chemical Bonding & Structure',
+        title: 'Ionic, Covalent & Metallic Bonding (AS 9701)',
+        contentMarkdown:
+          '### Definiciones clave del Mark Scheme\n- **Ionic bonding:** Electrostatic attraction between **oppositely charged ions** formed by transfer of electrons.\n- **Covalent bonding:** Electrostatic attraction between a **shared pair of electrons** and the **nuclei** of the two bonded atoms.\n- **Metallic bonding:** Electrostatic attraction between **positive metal ions (cations)** and a **sea of delocalised electrons**.\n\n### Fuerzas intermoleculares (de más débil a más fuerte)\n1. **Induced dipole–dipole (London / van der Waals):** Aumentan con el número total de electrones.\n2. **Permanent dipole–dipole:** Entre moléculas polares asimétricas.\n3. **Hydrogen bonding:** Requiere H unido directamente a **N, O o F** y un par solitario en N, O o F.',
+        examinerTips: [
+          'Usa siempre la palabra exacta "electrostatic attraction" para ganar la marca B1.',
+          'Nunca digas que se rompen enlaces covalentes al hervir agua: se rompen enlaces de hidrógeno intermoleculares.',
+        ],
+        keyFormulas: ['ΔEN > 1.7 → Ionic', 'VSEPR: 4 BP = 109.5°, 3 BP + 1 LP = 107°, 2 BP + 2 LP = 104.5°'],
+        confidence: 'mastered',
+        createdAt: now - 300000,
+        updatedAt: now - 300000,
+      },
+      {
+        id: 'rev-igcse-math-quad',
+        level: 'IGCSE',
+        board: 'Cambridge (CAIE)',
+        subject: 'Mathematics',
+        topic: '2. Algebra — Quadratic Equations',
+        title: 'Quadratics, Completing the Square & Discriminant (0580)',
+        contentMarkdown:
+          '### Métodos de resolución\n1. **Factorización:** Busca dos números que multipliquen `a·c` y sumen `b`.\n2. **Fórmula general:** `x = (-b ± √(b² - 4ac)) / (2a)` — muestra siempre la sustitución para asegurar **M1**.\n3. **Completar el cuadrado:** `a(x + p)² + q` te da el vértice directamente en `(-p, q)`.\n\n### Discriminante `Δ = b² - 4ac`\n- **Δ > 0:** Dos raíces reales distintas.\n- **Δ = 0:** Una raíz real repetida (tangente al eje x).\n- **Δ < 0:** Sin raíces reales.',
+        examinerTips: [
+          'Si el enunciado dice "give your answer correct to 2 decimal places", usa la fórmula cuadrática en lugar de factorizar.',
+          'Muestra el valor bajo la raíz cuadrada antes de redondear para no perder marcas de método (M1).',
+        ],
+        keyFormulas: ['x = (-b ± √(b² - 4ac)) / 2a', 'Δ = b² - 4ac'],
+        confidence: 'regular',
+        createdAt: now - 250000,
+        updatedAt: now - 250000,
+      },
+      {
+        id: 'rev-alevel-phys-grav',
+        level: 'A-Level',
+        board: 'Cambridge (CAIE)',
+        subject: 'Physics',
+        topic: '13. Gravitational Fields',
+        title: 'Newton’s Law, Field Strength & Geostationary Orbits (9702)',
+        contentMarkdown:
+          '### Ley de Gravitación Universal\n- **Fuerza:** `F = GMm / r²` (siempre atractiva).\n- **Intensidad de campo:** `g = GM / r²` (fuerza por unidad de masa).\n- **Potencial gravitatorio:** `φ = -GM / r` (trabajo por unidad de masa al traer una masa desde el infinito; siempre negativo).\n\n### Órbitas Geoestacionarias (3 condiciones obligatorias)\n1. Periodo orbital de exactamente **24 horas**.\n2. Órbita situada sobre el **ecuador**.\n3. Gira de **oeste a este** (mismo sentido que la Tierra).',
+        examinerTips: [
+          'Para definir potencial gravitatorio, menciona obligatoriamente "from infinity" y "per unit mass".',
+          'En órbitas circulares, iguala siempre GMm/r² = mv²/r = mω²r.',
+        ],
+        keyFormulas: ['F = GMm / r²', 'g = GM / r²', 'φ = -GM / r', 'T² = (4π² / GM) r³'],
+        confidence: 'struggled',
+        createdAt: now - 200000,
+        updatedAt: now - 200000,
+      },
+    ];
+    await db.revisionNotes.bulkPut(sampleNotes);
+  }
+
+  if (existingPlans === 0) {
+    const today = new Date();
+    const fmtDate = (offsetDays: number) => {
+      const d = new Date(today.getTime() + offsetDays * 86400000);
+      return d.toISOString().slice(0, 10);
+    };
+    const samplePlan: StudyPlan = {
+      id: 'plan-igcse-as-spring',
+      title: 'Plan Intensivo IGCSE & AS — Convocatoria Principal',
+      level: 'AS',
+      board: 'Cambridge (CAIE)',
+      examDateISO: fmtDate(28),
+      dailyMinutes: 90,
+      subjects: ['Chemistry', 'Mathematics', 'Biology', 'Physics'],
+      sessions: [
+        {
+          id: 'sps-1',
+          dateISO: fmtDate(0),
+          timeHHMM: '17:00',
+          subject: 'Biology',
+          topic: 'Enzymes & Active Transport (Repaso prioritario)',
+          activity: 'revision',
+          durationMinutes: 45,
+          completed: false,
+        },
+        {
+          id: 'sps-2',
+          dateISO: fmtDate(0),
+          timeHHMM: '18:00',
+          subject: 'Mathematics',
+          topic: 'IGCSE Maths 0580/42 — Mock Cronometrado',
+          activity: 'mock-exam',
+          durationMinutes: 60,
+          completed: false,
+          linkedDocId: 'exam-igcse-maths-0580',
+        },
+        {
+          id: 'sps-3',
+          dateISO: fmtDate(1),
+          timeHHMM: '17:30',
+          subject: 'Physics',
+          topic: 'Gravitational Fields — Topic Questions',
+          activity: 'topic-questions',
+          durationMinutes: 45,
+          completed: false,
+        },
+        {
+          id: 'sps-4',
+          dateISO: fmtDate(2),
+          timeHHMM: '18:00',
+          subject: 'Chemistry',
+          topic: 'Chemical Bonding — Flashcards Active Recall',
+          activity: 'flashcards',
+          durationMinutes: 30,
+          completed: true,
+        },
+      ],
+      createdAt: now - 150000,
+      updatedAt: now - 150000,
+    };
+    await db.studyPlans.put(samplePlan);
+  }
+
+  if (existingReminders === 0) {
+    const inTwoHours = now + 2 * 3600 * 1000;
+    const tomorrow = now + 24 * 3600 * 1000;
+    const inThreeDays = now + 3 * 24 * 3600 * 1000;
+    const sampleReminders: ReminderItem[] = [
+      {
+        id: 'rem-mock-math',
+        title: 'Hacer mock cronometrado IGCSE Maths 0580/42',
+        notes: 'Usar temporizador oficial de 150 min y revisar Mark Scheme al terminar.',
+        dueAt: inTwoHours,
+        recurrence: 'none',
+        priority: 'high',
+        category: 'mock-exam',
+        completed: false,
+        linkedDocId: 'exam-igcse-maths-0580',
+        subject: 'Mathematics',
+        createdAt: now - 120000,
+      },
+      {
+        id: 'rem-bio-weak',
+        title: 'Repasar fallos de IGCSE Biology 0610/41 (Enzymes)',
+        notes: 'Marcado como "No he sabido" — revisar apuntes Save My Exams antes de repetir.',
+        dueAt: tomorrow,
+        recurrence: 'weekly',
+        priority: 'high',
+        category: 'revision',
+        completed: false,
+        linkedDocId: 'exam-igcse-bio-0610',
+        subject: 'Biology',
+        createdAt: now - 110000,
+      },
+      {
+        id: 'rem-phys-deadline',
+        title: 'Entrega de práctica de Gravitational Fields (9702)',
+        dueAt: inThreeDays,
+        recurrence: 'none',
+        priority: 'medium',
+        category: 'deadline',
+        completed: false,
+        subject: 'Physics',
+        createdAt: now - 100000,
+      },
+      {
+        id: 'rem-chem-done',
+        title: 'Completar AS Chemistry 9701/22 y verificar Mark Scheme',
+        dueAt: now - 86400000,
+        recurrence: 'none',
+        priority: 'medium',
+        category: 'mock-exam',
+        completed: true,
+        completedAt: now - 82000000,
+        linkedDocId: 'exam-as-chem-9701',
+        subject: 'Chemistry',
+        createdAt: now - 200000,
+      },
+    ];
+    const sampleBubbles: MemoryBubble[] = [
+      {
+        id: 'bub-1',
+        content: 'Regla de oro CAIE: en cálculos de Química y Física redondear el resultado final a 3 cifras significativas salvo que el enunciado indique otra cosa.',
+        tags: ['CAIE', 'Exam Tip', 'Sig Figs'],
+        color: 'yellow',
+        createdAt: now - 90000,
+      },
+      {
+        id: 'bub-2',
+        content: 'Command words clave: "State" = respuesta corta sin explicar · "Explain" = causa + consecuencia científica · "Deduce" = usar los datos dados.',
+        tags: ['IGCSE', 'A-Level', 'Mark Scheme'],
+        color: 'blue',
+        createdAt: now - 80000,
+      },
+    ];
+    await db.transaction('rw', [db.reminders, db.memoryBubbles], async () => {
+      await db.reminders.bulkPut(sampleReminders);
+      await db.memoryBubbles.bulkPut(sampleBubbles);
+    });
+  }
 }

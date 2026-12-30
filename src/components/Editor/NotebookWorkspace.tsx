@@ -35,9 +35,11 @@ import {
 } from '../../engine/lassoEngine';
 import {
   exportDocumentToPdf,
+  inspectPdfBuffer,
   renderPageSnapshotDataUrl,
   triggerBlobDownload,
 } from '../../engine/pdfService';
+import { bestMedal } from '../../engine/examEngine';
 import { Toolbar } from './Toolbar';
 import { PageSurface } from './PageSurface';
 import { PageSidebar } from './PageSidebar';
@@ -45,6 +47,8 @@ import { ZoomWindow } from './ZoomWindow';
 import { AIPanel } from './AIPanel';
 import { AudioRecorderBar } from './AudioRecorderBar';
 import { ExportDialog } from './ExportDialog';
+import { ExamToolbar } from './ExamToolbar';
+import { ExamGradingModal } from './ExamGradingModal';
 
 interface NotebookWorkspaceProps {
   doc: DocumentItem;
@@ -93,6 +97,12 @@ export function NotebookWorkspace({
   // Panels & view
   const [zoom, setZoom] = useState(0.95);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [examGradingOpen, setExamGradingOpen] = useState(false);
+  const [examSessionResult, setExamSessionResult] = useState<{
+    mode: 'exam' | 'practice';
+    elapsedSeconds: number;
+    targetSeconds: number;
+  } | null>(null);
   const [aiOpen, setAiOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
   const [zoomWindowOpen, setZoomWindowOpen] = useState(false);
@@ -365,6 +375,83 @@ export function NotebookWorkspace({
     commitPage({ ...activePage, strokes: [...activePage.strokes, stroke] }, true);
   };
 
+  const insertCleanTextOnActivePage = (text: string) => {
+    if (!activePage) return;
+    commitPage(
+      {
+        ...activePage,
+        textBoxes: [
+          ...activePage.textBoxes,
+          {
+            id: uuidv4(),
+            x: 56,
+            y: 90,
+            width: 560,
+            height: 220,
+            text,
+            fontSize: 13.5,
+            fontFamily: 'system-ui, sans-serif',
+            color: '#1E293B',
+            bold: false,
+            italic: false,
+            bgColor: 'rgba(238,242,255,0.94)',
+          },
+        ],
+      },
+      true
+    );
+    onNotify('Contenido insertado en la página');
+  };
+
+  const handleAttachMarkScheme = async (file: File) => {
+    if (!doc.examMeta) return;
+    const buffer = await file.arrayBuffer();
+    const blobId = uuidv4();
+    await db.blobs.put({ id: blobId, mimeType: 'application/pdf', data: buffer });
+    onUpdateDoc({
+      ...doc,
+      updatedAt: Date.now(),
+      examMeta: {
+        ...doc.examMeta,
+        markSchemeBlobId: blobId,
+        markSchemeFileName: file.name,
+      },
+    });
+    onNotify(`Mark Scheme adjuntado: ${file.name}`);
+  };
+
+  const captureExamContext = async () => {
+    const textChunks: string[] = [];
+    const pageImages: string[] = [];
+    for (const p of pages.slice(0, 4)) {
+      const pText = [
+        p.pdfText ?? '',
+        ...p.textBoxes.map((tb) => tb.text),
+        ...p.stickyNotes.map((sn) => sn.text),
+      ]
+        .filter(Boolean)
+        .join('\n');
+      if (pText) textChunks.push(`--- Página ${p.order + 1} ---\n${pText}`);
+      const snap = await renderPageSnapshotDataUrl(p, doc.pdfBlobId);
+      pageImages.push(snap);
+    }
+    let attachedMarkSchemeText: string | undefined;
+    if (doc.examMeta?.markSchemeBlobId) {
+      const msBlob = await db.blobs.get(doc.examMeta.markSchemeBlobId);
+      if (msBlob) {
+        const meta = await inspectPdfBuffer(msBlob.data);
+        attachedMarkSchemeText = meta.pages
+          .map((mp, idx) => `--- MS p.${idx + 1} ---\n${mp.text}`)
+          .join('\n\n');
+      }
+    }
+    return {
+      studentText: textChunks.join('\n\n'),
+      pageImages,
+      attachedMarkSchemeText,
+    };
+  };
+
   return (
     <div className="editor-shell">
       <Toolbar
@@ -443,15 +530,30 @@ export function NotebookWorkspace({
         onExport={() => setExportOpen(true)}
       />
 
+      {doc.examMeta && (
+        <ExamToolbar
+          lang={lang}
+          examMeta={doc.examMeta}
+          onAttachMarkScheme={handleAttachMarkScheme}
+          onFinishExam={(res) => {
+            setExamSessionResult(res);
+            setExamGradingOpen(true);
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
       {audioOpen && activePage && (
         <AudioRecorderBar
           lang={lang}
+          customAiLanguage={appSettings.customAiLanguage}
           documentId={doc.id}
           activePageId={activePage.id}
           pageNumber={activePageIdx + 1}
           clips={clips}
           aiSettings={aiSettings}
           onClipsChanged={loadData}
+          onInsertTextToPage={insertCleanTextOnActivePage}
           onClose={() => setAudioOpen(false)}
           onNotify={onNotify}
         />
@@ -595,34 +697,12 @@ export function NotebookWorkspace({
         {aiOpen && (
           <AIPanel
             lang={lang}
+            customAiLanguage={appSettings.customAiLanguage}
             aiSettings={aiSettings}
             onClose={() => setAiOpen(false)}
             onOpenSettings={onOpenSettings}
             onCaptureContext={captureContextForAI}
-            onInsertTextToPage={(text) => {
-              if (!activePage) return;
-              commitPage({
-                ...activePage,
-                textBoxes: [
-                  ...activePage.textBoxes,
-                  {
-                    id: uuidv4(),
-                    x: 56,
-                    y: 90,
-                    width: 480,
-                    height: 120,
-                    text,
-                    fontSize: 14,
-                    fontFamily: 'system-ui, sans-serif',
-                    color: '#1E293B',
-                    bold: false,
-                    italic: false,
-                    bgColor: 'rgba(238,242,255,0.92)',
-                  },
-                ],
-              }, true);
-              onNotify('Respuesta insertada en la página');
-            }}
+            onInsertTextToPage={insertCleanTextOnActivePage}
             onCreateDeckFromCards={(cards) => {
               onCreateDeckFromAI(`${doc.title} — IA`, cards);
               onNotify(`Mazo creado con ${cards.length} flashcards`);
@@ -692,6 +772,49 @@ export function NotebookWorkspace({
         onExportPng={handleExportPng}
         onExportBackup={onExportBackup}
       />
+
+      {doc.examMeta && (
+        <ExamGradingModal
+          open={examGradingOpen}
+          lang={lang}
+          customAiLanguage={appSettings.customAiLanguage}
+          aiSettings={aiSettings}
+          examMeta={doc.examMeta}
+          sessionResult={examSessionResult}
+          onCaptureExamContext={captureExamContext}
+          onSaveAttempt={(payload) => {
+            const now = Date.now();
+            const attempt = {
+              id: uuidv4(),
+              mode: payload.mode,
+              startedAt: now - payload.elapsedSeconds * 1000,
+              finishedAt: now,
+              elapsedSeconds: payload.elapsedSeconds,
+              targetSeconds: payload.targetSeconds,
+              medal: payload.medal,
+              mastery: payload.mastery,
+              maxMarks: doc.examMeta!.maxMarks,
+              markSchemeFeedbackMarkdown: payload.feedbackMarkdown,
+              sources: payload.sources,
+            };
+            onUpdateDoc({
+              ...doc,
+              updatedAt: now,
+              examMeta: {
+                ...doc.examMeta!,
+                status: 'completed',
+                mastery: payload.mastery,
+                medal: bestMedal(doc.examMeta!.medal, payload.medal),
+                attempts: [...doc.examMeta!.attempts, attempt],
+              },
+            });
+            onNotify('Examen guardado en Hechos con tu medalla y evaluación.');
+          }}
+          onInsertFeedbackToPage={insertCleanTextOnActivePage}
+          onOpenSettings={onOpenSettings}
+          onClose={() => setExamGradingOpen(false)}
+        />
+      )}
     </div>
   );
 }

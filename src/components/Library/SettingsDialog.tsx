@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AISettings, AppSettings, Language, ThemeMode } from '../../types/models';
-import { t } from '../../i18n/translations';
+import { LANGUAGE_OPTIONS, t } from '../../i18n/translations';
 import { callAI, listGeminiModels } from '../../services/aiClient';
 import { attachDialogLightDismiss } from '../../utils/dialogHelpers';
 
@@ -251,11 +251,30 @@ export function SettingsDialog({
                 value={appSettings.language}
                 onChange={(e) => onUpdateAppSettings({ language: e.target.value as Language })}
               >
-                <option value="es">Español</option>
-                <option value="en">English</option>
+                {LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.nativeName} ({opt.englishName})
+                  </option>
+                ))}
               </select>
             </label>
           </div>
+
+          <label className="field-label" style={{ marginTop: 10 }}>
+            <span>{t(lang, 'settingsCustomAiLang')}</span>
+            <input
+              id="settings-custom-ai-lang"
+              name="customAiLanguage"
+              type="text"
+              className="field-input"
+              placeholder="Auto · o escribe cualquier idioma (Català, 한국어, Русский, हिन्दी...)"
+              value={appSettings.customAiLanguage ?? ''}
+              onChange={(e) => onUpdateAppSettings({ customAiLanguage: e.target.value })}
+            />
+            <span style={{ fontSize: 11.5, fontWeight: 400, color: 'var(--text-tertiary)' }}>
+              {t(lang, 'settingsCustomAiLangHint')}
+            </span>
+          </label>
         </section>
 
         {/* AI Settings (BYOK local) */}

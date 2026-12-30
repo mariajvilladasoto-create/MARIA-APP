@@ -1,13 +1,30 @@
-import type { AISettings, Flashcard } from '../types/models';
+import type { AISettings, AISource, Flashcard } from '../types/models';
 import { DEFAULT_GEMINI_MODEL, saveAISettings } from '../db/database';
 
 export interface AIRequestPayload {
   prompt: string;
   imageDataUrl?: string; // PNG snapshot of page or lasso selection
+  extraImageDataUrls?: string[]; // Additional page snapshots (e.g. multi-page exam)
   audioBase64?: string;
   audioMimeType?: string;
   contextText?: string;
   systemHint?: string;
+  enableWebSearch?: boolean;
+  targetLanguage?: string;
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+}
+
+export interface AIResponseWithMeta {
+  text: string;
+  sources: AISource[];
+}
+
+export interface AudioStudyPackResult {
+  transcript: string;
+  summary: string;
+  outline: string;
+  keyIdeas: string[];
+  studyPackMarkdown: string;
 }
 
 export const AI_SETTINGS_UPDATED_EVENT = 'maria:ai-settings-updated';
@@ -109,20 +126,49 @@ async function invokeGeminiGenerateContent(
   apiKey: string,
   model: string,
   systemText: string,
-  parts: Array<Record<string, unknown>>
+  contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>,
+  enableWebSearch = false
 ): Promise<Response> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+  const body: Record<string, unknown> = {
+    system_instruction: { parts: [{ text: systemText }] },
+    contents,
+  };
+  if (enableWebSearch) {
+    body.tools = [{ google_search: {} }];
+  }
+
   return fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: systemText }] },
-      contents: [{ role: 'user', parts }],
-    }),
+    body: JSON.stringify(body),
   });
+}
+
+function extractGeminiSources(json: Record<string, unknown>): AISource[] {
+  const candidates = json.candidates as
+    | Array<{
+        groundingMetadata?: {
+          groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+        };
+      }>
+    | undefined;
+  const chunks = candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+  const seen = new Set<string>();
+  const sources: AISource[] = [];
+  for (const ch of chunks) {
+    const uri = ch.web?.uri?.trim();
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    sources.push({
+      title: ch.web?.title?.trim() || uri,
+      url: uri,
+    });
+  }
+  return sources;
 }
 
 function notifySettingsMigrated(next: AISettings): void {
@@ -132,17 +178,24 @@ function notifySettingsMigrated(next: AISettings): void {
   }
 }
 
-export async function callAI(settings: AISettings, req: AIRequestPayload): Promise<string> {
+export async function callAIWithMeta(
+  settings: AISettings,
+  req: AIRequestPayload
+): Promise<AIResponseWithMeta> {
   if (!hasActiveAIKey(settings)) {
     throw new Error('NO_API_KEY');
   }
 
+  const langDirective = req.targetLanguage
+    ? ` Responde SIEMPRE en este idioma: ${req.targetLanguage}.`
+    : ' Responde en el mismo idioma que usa el alumno.';
+
   const systemText =
     req.systemHint ||
-    'Eres MARIA AI, un asistente experto de estudio, toma de notas, OCR de escritura a mano, resolución de matemáticas y síntesis de PDFs. Responde de forma clara, estructurada y en el mismo idioma del usuario.';
+    `Eres MARIA AI, tutora experta para exámenes internacionales IGCSE, AS Level y A-Level (Cambridge CAIE, Edexcel, AQA, OCR) y asistente de estudio. Usa el contenido de la hoja/documento si la pregunta se refiere a él, pero NO te limites a la hoja: responde cualquier pregunta general y busca en internet información actualizada, temarios y mark schemes oficiales cuando sea útil. Usa Markdown limpio con **negritas**, subtítulos y listas claras.${langDirective}`;
 
   const combinedPrompt = [
-    req.contextText ? `Texto extraído de la página/documento:\n${req.contextText}\n---` : '',
+    req.contextText ? `Contexto de la hoja/documento actual:\n${req.contextText}\n---` : '',
     req.prompt,
   ]
     .filter(Boolean)
@@ -152,13 +205,19 @@ export async function callAI(settings: AISettings, req: AIRequestPayload): Promi
     const apiKey = settings.geminiApiKey.trim();
     const initialModel = settings.geminiModel?.trim() || DEFAULT_GEMINI_MODEL;
 
-    const parts: Array<Record<string, unknown>> = [{ text: combinedPrompt }];
+    const userParts: Array<Record<string, unknown>> = [{ text: combinedPrompt }];
     if (req.imageDataUrl) {
       const { mimeType, base64 } = stripDataUrlPrefix(req.imageDataUrl);
-      parts.push({ inline_data: { mime_type: mimeType, data: base64 } });
+      userParts.push({ inline_data: { mime_type: mimeType, data: base64 } });
+    }
+    if (req.extraImageDataUrls?.length) {
+      for (const extra of req.extraImageDataUrls.slice(0, 4)) {
+        const { mimeType, base64 } = stripDataUrlPrefix(extra);
+        userParts.push({ inline_data: { mime_type: mimeType, data: base64 } });
+      }
     }
     if (req.audioBase64 && req.audioMimeType) {
-      parts.push({
+      userParts.push({
         inline_data: {
           mime_type: sanitizeMimeType(req.audioMimeType),
           data: req.audioBase64,
@@ -166,8 +225,25 @@ export async function callAI(settings: AISettings, req: AIRequestPayload): Promi
       });
     }
 
+    const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
+    if (req.history?.length) {
+      for (const h of req.history.slice(-8)) {
+        contents.push({
+          role: h.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: h.text }],
+        });
+      }
+    }
+    contents.push({ role: 'user', parts: userParts });
+
+    const wantsWeb = Boolean(req.enableWebSearch && !req.audioBase64);
     let usedModel = initialModel;
-    let res = await invokeGeminiGenerateContent(apiKey, usedModel, systemText, parts);
+    let res = await invokeGeminiGenerateContent(apiKey, usedModel, systemText, contents, wantsWeb);
+
+    // If web search tool caused a 400 on a model that doesn't support google_search, gracefully retry without tools
+    if (wantsWeb && res.status === 400) {
+      res = await invokeGeminiGenerateContent(apiKey, usedModel, systemText, contents, false);
+    }
 
     // Auto-discovery fallback if a model returns 404 (deprecated / unavailable for new keys)
     if (res.status === 404) {
@@ -183,7 +259,22 @@ export async function callAI(settings: AISettings, req: AIRequestPayload): Promi
         fallbackModel = staticCandidates.find((id) => id !== usedModel) ?? null;
       }
       if (fallbackModel) {
-        const retryRes = await invokeGeminiGenerateContent(apiKey, fallbackModel, systemText, parts);
+        let retryRes = await invokeGeminiGenerateContent(
+          apiKey,
+          fallbackModel,
+          systemText,
+          contents,
+          wantsWeb
+        );
+        if (wantsWeb && retryRes.status === 400) {
+          retryRes = await invokeGeminiGenerateContent(
+            apiKey,
+            fallbackModel,
+            systemText,
+            contents,
+            false
+          );
+        }
         if (retryRes.ok) {
           usedModel = fallbackModel;
           res = retryRes;
@@ -199,11 +290,61 @@ export async function callAI(settings: AISettings, req: AIRequestPayload): Promi
       const errBody = await res.text();
       throw new Error(`Gemini (${usedModel}) ${res.status}: ${extractApiErrorMessage(errBody)}`);
     }
-    const json = (await res.json()) as {
+    const json = (await res.json()) as Record<string, unknown> & {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-    return text.trim() || '(Sin respuesta de Gemini)';
+    const sources = extractGeminiSources(json);
+    return { text: text.trim() || '(Sin respuesta de Gemini)', sources };
+  }
+
+  // OpenAI: try Responses API with web_search_preview when web search is enabled
+  if (req.enableWebSearch && !req.imageDataUrl && !req.audioBase64) {
+    try {
+      const respRes = await fetch('https://api.openai.com/v1/responses', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${settings.openaiApiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model: settings.openaiModel || 'gpt-4o-mini',
+          instructions: systemText,
+          input: combinedPrompt,
+          tools: [{ type: 'web_search_preview' }],
+        }),
+      });
+      if (respRes.ok) {
+        const respJson = (await respRes.json()) as {
+          output_text?: string;
+          output?: Array<{
+            content?: Array<{
+              text?: string;
+              annotations?: Array<{ type?: string; title?: string; url?: string }>;
+            }>;
+          }>;
+        };
+        const sources: AISource[] = [];
+        const seen = new Set<string>();
+        let collected = respJson.output_text ?? '';
+        for (const item of respJson.output ?? []) {
+          for (const part of item.content ?? []) {
+            if (!collected && part.text) collected += part.text;
+            for (const ann of part.annotations ?? []) {
+              if (ann.url && !seen.has(ann.url)) {
+                seen.add(ann.url);
+                sources.push({ title: ann.title || ann.url, url: ann.url });
+              }
+            }
+          }
+        }
+        if (collected.trim()) {
+          return { text: collected.trim(), sources };
+        }
+      }
+    } catch {
+      // Fallback to Chat Completions below
+    }
   }
 
   // OpenAI Chat Completions
@@ -211,6 +352,19 @@ export async function callAI(settings: AISettings, req: AIRequestPayload): Promi
   if (req.imageDataUrl) {
     content.push({ type: 'image_url', image_url: { url: req.imageDataUrl } });
   }
+  if (req.extraImageDataUrls?.length) {
+    for (const extra of req.extraImageDataUrls.slice(0, 4)) {
+      content.push({ type: 'image_url', image_url: { url: extra } });
+    }
+  }
+  const messages: Array<Record<string, unknown>> = [{ role: 'system', content: systemText }];
+  if (req.history?.length) {
+    for (const h of req.history.slice(-8)) {
+      messages.push({ role: h.role, content: h.text });
+    }
+  }
+  messages.push({ role: 'user', content });
+
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -219,10 +373,7 @@ export async function callAI(settings: AISettings, req: AIRequestPayload): Promi
     },
     body: JSON.stringify({
       model: settings.openaiModel || 'gpt-4o-mini',
-      messages: [
-        { role: 'system', content: systemText },
-        { role: 'user', content },
-      ],
+      messages,
     }),
   });
   if (!res.ok) {
@@ -232,7 +383,64 @@ export async function callAI(settings: AISettings, req: AIRequestPayload): Promi
   const json = (await res.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
-  return json.choices?.[0]?.message?.content?.trim() || '(Sin respuesta de OpenAI)';
+  return {
+    text: json.choices?.[0]?.message?.content?.trim() || '(Sin respuesta de OpenAI)',
+    sources: [],
+  };
+}
+
+export async function callAI(settings: AISettings, req: AIRequestPayload): Promise<string> {
+  const { text } = await callAIWithMeta(settings, req);
+  return text;
+}
+
+export async function analyzeAudioStudyPack(
+  settings: AISettings,
+  audioBase64: string,
+  audioMimeType: string,
+  targetLanguage?: string
+): Promise<AudioStudyPackResult> {
+  const langNote = targetLanguage ? ` en ${targetLanguage}` : '';
+  const raw = await callAI(settings, {
+    audioBase64,
+    audioMimeType,
+    targetLanguage,
+    prompt: `Analiza esta grabación de clase/estudio y genera un paquete de estudio completo${langNote} usando exactamente estas 4 secciones en Markdown limpio (con negritas en los conceptos clave):
+
+### Transcripción
+(Transcripción fiel y clara del audio)
+
+### Resumen
+(Resumen conciso de 1-2 párrafos)
+
+### Esquema
+(Esquema jerárquico estructurado con viñetas y sub-puntos)
+
+### Ideas clave
+(Lista de 4 a 6 ideas clave imprescindibles para examen)`,
+  });
+
+  const extractSection = (headingPattern: RegExp): string => {
+    const m = raw.match(headingPattern);
+    return m ? m[1].trim() : '';
+  };
+
+  const transcript = extractSection(/###\s*Transcripci[oó]n[^\n]*\n([\s\S]*?)(?=\n###\s|$)/i) || raw;
+  const summary = extractSection(/###\s*Resumen[^\n]*\n([\s\S]*?)(?=\n###\s|$)/i);
+  const outline = extractSection(/###\s*Esquema[^\n]*\n([\s\S]*?)(?=\n###\s|$)/i);
+  const keyIdeasRaw = extractSection(/###\s*Ideas\s*clave[^\n]*\n([\s\S]*?)(?=\n###\s|$)/i);
+  const keyIdeas = keyIdeasRaw
+    .split('\n')
+    .map((l) => l.replace(/^\s*[-*•\d.)]+\s*/, '').trim())
+    .filter(Boolean);
+
+  return {
+    transcript,
+    summary,
+    outline,
+    keyIdeas,
+    studyPackMarkdown: raw,
+  };
 }
 
 export async function generateFlashcardsWithAI(

@@ -4,9 +4,14 @@ import type {
   AISettings,
   AppSettings,
   DocumentItem,
+  ExamMasteryRating,
   Flashcard,
   FlashcardDeck,
   Folder,
+  MemoryBubble,
+  ReminderItem,
+  RevisionNote,
+  StudyPlan,
 } from './types/models';
 import {
   DEFAULT_APP_SETTINGS,
@@ -25,6 +30,7 @@ import {
   saveAISettings,
   saveAppSettings,
   seedInitialWorkspaceIfEmpty,
+  seedStudySuiteIfEmpty,
 } from './db/database';
 import { exportDocumentToPdf, inspectPdfBuffer, triggerBlobDownload } from './engine/pdfService';
 import { AI_SETTINGS_UPDATED_EVENT } from './services/aiClient';
@@ -44,6 +50,10 @@ export function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [decks, setDecks] = useState<FlashcardDeck[]>([]);
+  const [revisionNotes, setRevisionNotes] = useState<RevisionNote[]>([]);
+  const [studyPlans, setStudyPlans] = useState<StudyPlan[]>([]);
+  const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [bubbles, setBubbles] = useState<MemoryBubble[]>([]);
   const [pageCounts, setPageCounts] = useState<Record<string, number>>({});
 
   const [librarySection, setLibrarySection] = useState<LibrarySection>('documents');
@@ -62,11 +72,15 @@ export function App() {
   }, []);
 
   const refreshWorkspace = useCallback(async () => {
-    const [fList, dList, deckList, allPages] = await Promise.all([
+    const [fList, dList, deckList, allPages, revList, planList, remList, bubList] = await Promise.all([
       db.folders.toArray(),
       db.documents.toArray(),
       db.decks.toArray(),
       db.pages.toArray(),
+      db.revisionNotes.toArray(),
+      db.studyPlans.toArray(),
+      db.reminders.toArray(),
+      db.memoryBubbles.toArray(),
     ]);
     const counts: Record<string, number> = {};
     for (const p of allPages) {
@@ -75,6 +89,10 @@ export function App() {
     setFolders(fList);
     setDocuments(dList);
     setDecks(deckList);
+    setRevisionNotes(revList);
+    setStudyPlans(planList);
+    setReminders(remList);
+    setBubbles(bubList);
     setPageCounts(counts);
   }, []);
 
@@ -82,6 +100,7 @@ export function App() {
     (async () => {
       await requestPersistentStorage();
       await seedInitialWorkspaceIfEmpty();
+      await seedStudySuiteIfEmpty();
       const s = await getAppSettings();
       setAppSettings(s);
       await refreshWorkspace();
@@ -89,7 +108,7 @@ export function App() {
     })();
   }, [refreshWorkspace]);
 
-  // Apply explicit theme override on <html>
+  // Apply explicit theme override, language & RTL direction on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (appSettings.theme === 'system') {
@@ -98,7 +117,31 @@ export function App() {
       root.setAttribute('data-theme', appSettings.theme);
     }
     root.lang = appSettings.language;
+    root.dir = appSettings.language === 'ar' ? 'rtl' : 'ltr';
   }, [appSettings.theme, appSettings.language]);
+
+  // Memorae live reminder alert checker (every 30s)
+  useEffect(() => {
+    const checkDue = async () => {
+      const now = Date.now();
+      const due = reminders.filter((r) => !r.completed && !r.notifiedAt && r.dueAt <= now);
+      if (due.length === 0) return;
+      for (const r of due) {
+        await db.reminders.update(r.id, { notifiedAt: now });
+        notify(`🔔 Memorae: ${r.title}`);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          try {
+            new Notification('MARIA APP · Memorae', { body: r.title });
+          } catch {
+            // ignore notification errors on restricted environments
+          }
+        }
+      }
+      await refreshWorkspace();
+    };
+    const id = window.setInterval(checkDue, 30000);
+    return () => clearInterval(id);
+  }, [reminders, notify, refreshWorkspace]);
 
   const handleUpdateAppSettings = async (patch: Partial<AppSettings>) => {
     const next = await saveAppSettings(patch);
@@ -159,6 +202,85 @@ export function App() {
       setLibrarySection('studysets');
       setActiveDeckId(deck.id);
       setActiveDocId(null);
+      return;
+    }
+
+    if (payload.kind === 'exam') {
+      const docId = uuidv4();
+      let pdfBlobId: string | undefined;
+      let markSchemeBlobId: string | undefined;
+      let markSchemeFileName: string | undefined;
+      let pages = [createEmptyPage(docId, 0, 'lined-medium', 'white', 768, 1024)];
+
+      if (payload.pdfFile) {
+        const buffer = await payload.pdfFile.arrayBuffer();
+        const meta = await inspectPdfBuffer(buffer);
+        pdfBlobId = uuidv4();
+        await db.blobs.put({ id: pdfBlobId, mimeType: 'application/pdf', data: buffer });
+        pages = meta.pages.map((mp, idx) => ({
+          ...createEmptyPage(docId, idx, 'blank', 'white', mp.width || 612, mp.height || 792),
+          pdfPageIndex: idx,
+          pdfText: mp.text,
+        }));
+      } else {
+        pages[0].textBoxes = [
+          {
+            id: uuidv4(),
+            x: 48,
+            y: 40,
+            width: 672,
+            height: 82,
+            text: `${payload.examBoard ?? 'Cambridge (CAIE)'} ${payload.examLevel ?? 'IGCSE'} — ${payload.examSubject ?? 'General'}${payload.examPaperCode ? ` (${payload.examPaperCode})` : ''}\nTiempo oficial: ${payload.examDurationMinutes ?? 75} min · Máx: ${payload.examMaxMarks ?? 80} marks`,
+            fontSize: 17,
+            fontFamily: 'system-ui, sans-serif',
+            color: '#0F172A',
+            bold: true,
+            italic: false,
+            bgColor: 'rgba(224,242,254,0.85)',
+          },
+        ];
+      }
+
+      if (payload.markSchemeFile) {
+        const msBuf = await payload.markSchemeFile.arrayBuffer();
+        markSchemeBlobId = uuidv4();
+        markSchemeFileName = payload.markSchemeFile.name;
+        await db.blobs.put({ id: markSchemeBlobId, mimeType: 'application/pdf', data: msBuf });
+      }
+
+      const doc: DocumentItem = {
+        id: docId,
+        title: payload.title,
+        type: 'exam',
+        folderId: null,
+        coverId: 'minimal-blue',
+        favorite: false,
+        createdAt: now,
+        updatedAt: now,
+        trashedAt: null,
+        pdfBlobId,
+        outlines: [],
+        examMeta: {
+          level: payload.examLevel ?? 'IGCSE',
+          board: payload.examBoard ?? 'Cambridge (CAIE)',
+          subject: payload.examSubject ?? 'General',
+          paperCode: payload.examPaperCode,
+          durationMinutes: payload.examDurationMinutes ?? 75,
+          maxMarks: payload.examMaxMarks ?? 80,
+          status: 'pending',
+          medal: 'none',
+          markSchemeBlobId,
+          markSchemeFileName,
+          attempts: [],
+        },
+      };
+      await db.transaction('rw', db.documents, db.pages, async () => {
+        await db.documents.put(doc);
+        await db.pages.bulkPut(pages);
+      });
+      await refreshWorkspace();
+      openDocument(doc.id);
+      notify(`Examen ${doc.examMeta!.level} creado con temporizador de ${doc.examMeta!.durationMinutes} min.`);
       return;
     }
 
@@ -404,9 +526,15 @@ export function App() {
       ) : (
         <LibraryView
           lang={appSettings.language}
+          customAiLanguage={appSettings.customAiLanguage}
+          aiSettings={aiSettings}
           folders={folders}
           documents={documents}
           decks={decks}
+          revisionNotes={revisionNotes}
+          studyPlans={studyPlans}
+          reminders={reminders}
+          bubbles={bubbles}
           pageCounts={pageCounts}
           applePencilOnly={appSettings.applePencilOnly}
           activeSection={librarySection}
@@ -475,6 +603,100 @@ export function App() {
             await refreshWorkspace();
           }}
           onTogglePalmRejection={() => handleUpdateAppSettings({ applePencilOnly: !appSettings.applePencilOnly })}
+          onUpdateExamMastery={async (doc, status, mastery?: ExamMasteryRating) => {
+            if (!doc.examMeta) return;
+            await handleUpdateDoc({
+              ...doc,
+              updatedAt: Date.now(),
+              examMeta: {
+                ...doc.examMeta,
+                status,
+                mastery: status === 'completed' ? (mastery ?? 'regular') : undefined,
+              },
+            });
+            notify(status === 'completed' ? 'Examen clasificado en Hechos.' : 'Examen movido a No hechos.');
+          }}
+          onSaveRevisionNote={async (note) => {
+            await db.revisionNotes.put(note);
+            await refreshWorkspace();
+          }}
+          onDeleteRevisionNote={async (id) => {
+            await db.revisionNotes.delete(id);
+            await refreshWorkspace();
+            notify('Apunte eliminado');
+          }}
+          onSaveStudyPlan={async (plan) => {
+            await db.studyPlans.put(plan);
+            await refreshWorkspace();
+          }}
+          onDeleteStudyPlan={async (id) => {
+            await db.studyPlans.delete(id);
+            await refreshWorkspace();
+            notify('Plan de estudio eliminado');
+          }}
+          onSyncPlanToMemorae={async (plan) => {
+            const pendingSessions = plan.sessions.filter((s) => !s.completed);
+            const created: ReminderItem[] = pendingSessions.map((s) => {
+              const due = new Date(`${s.dateISO}T${s.timeHHMM || '17:00'}:00`).getTime();
+              return {
+                id: uuidv4(),
+                title: `[${plan.level}] ${s.topic}`,
+                notes: `${plan.title} · ${s.subject} (${s.durationMinutes} min)`,
+                dueAt: Number.isNaN(due) ? Date.now() + 3600000 : due,
+                recurrence: 'none',
+                priority: s.activity === 'mock-exam' ? 'high' : 'medium',
+                category: s.activity === 'mock-exam' ? 'mock-exam' : 'revision',
+                completed: false,
+                linkedDocId: s.linkedDocId,
+                linkedPlanId: plan.id,
+                subject: s.subject,
+                createdAt: Date.now(),
+              };
+            });
+            if (created.length) {
+              await db.reminders.bulkPut(created);
+              await refreshWorkspace();
+            }
+            return created.length;
+          }}
+          onCreateDeckFromNote={async (note) => {
+            const bullets = note.contentMarkdown
+              .split('\n')
+              .filter((l) => /^\s*[-*\d.)]+\s+/.test(l))
+              .slice(0, 6)
+              .map((l) => {
+                const clean = l.replace(/^\s*[-*\d.)]+\s+/, '').replace(/\*\*/g, '');
+                const parts = clean.split(':');
+                return {
+                  frontText: parts.length > 1 ? `Define / Explica: ${parts[0].trim()}` : `Punto clave (${note.topic})`,
+                  backText: parts.length > 1 ? parts.slice(1).join(':').trim() : clean,
+                };
+              });
+            await handleCreateDeckFromAI(
+              `${note.level} ${note.subject} — ${note.topic}`,
+              bullets.length > 0
+                ? bullets
+                : [{ frontText: note.title, backText: note.examinerTips[0] || note.topic }]
+            );
+          }}
+          onSaveReminder={async (item) => {
+            await db.reminders.put(item);
+            await refreshWorkspace();
+          }}
+          onDeleteReminder={async (id) => {
+            await db.reminders.delete(id);
+            await refreshWorkspace();
+            notify('Recordatorio eliminado');
+          }}
+          onSaveBubble={async (bubble) => {
+            await db.memoryBubbles.put(bubble);
+            await refreshWorkspace();
+          }}
+          onDeleteBubble={async (id) => {
+            await db.memoryBubbles.delete(id);
+            await refreshWorkspace();
+          }}
+          onNotify={notify}
         />
       )}
 

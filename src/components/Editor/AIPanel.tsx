@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
   Calculator,
+  ExternalLink,
   FileText,
+  Globe,
   Layers,
   ScanText,
   Send,
@@ -10,17 +12,20 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import type { AISettings, Flashcard, Language } from '../../types/models';
-import { t } from '../../i18n/translations';
-import { callAI, generateFlashcardsWithAI, hasActiveAIKey } from '../../services/aiClient';
+import type { AISettings, AISource, Flashcard, Language } from '../../types/models';
+import { resolveAiLanguageLabel, t } from '../../i18n/translations';
+import { callAIWithMeta, generateFlashcardsWithAI, hasActiveAIKey } from '../../services/aiClient';
+import { MarkdownView, markdownToPlainText } from '../common/MarkdownView';
 
 interface Message {
   role: 'user' | 'assistant';
   text: string;
+  sources?: AISource[];
 }
 
 interface AIPanelProps {
   lang: Language;
+  customAiLanguage?: string;
   aiSettings: AISettings;
   onClose: () => void;
   onOpenSettings: () => void;
@@ -31,6 +36,7 @@ interface AIPanelProps {
 
 export function AIPanel({
   lang,
+  customAiLanguage,
   aiSettings,
   onClose,
   onOpenSettings,
@@ -41,10 +47,13 @@ export function AIPanel({
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
+  const [webSearch, setWebSearch] = useState(true);
+  const [includePage, setIncludePage] = useState(true);
 
   const keyReady = hasActiveAIKey(aiSettings);
+  const targetLanguage = resolveAiLanguageLabel(lang, customAiLanguage);
 
-  const runPrompt = async (userPrompt: string, asCards = false) => {
+  const runPrompt = async (userPrompt: string, asCards = false, forcePage = false) => {
     if (!keyReady) {
       setMessages((m) => [
         ...m,
@@ -53,23 +62,31 @@ export function AIPanel({
       return;
     }
     setLoading(true);
+    const historySnapshot = messages.map((m) => ({ role: m.role, text: m.text }));
     setMessages((m) => [...m, { role: 'user', text: userPrompt }]);
     try {
-      const ctx = await onCaptureContext();
+      const shouldCapture = forcePage || includePage || asCards;
+      const ctx = shouldCapture ? await onCaptureContext() : { text: '', imageDataUrl: '' };
       if (asCards) {
         const cards = await generateFlashcardsWithAI(aiSettings, ctx.text, ctx.imageDataUrl);
         onCreateDeckFromCards(cards);
         setMessages((m) => [
           ...m,
-          { role: 'assistant', text: `¡Listo! Se crearon ${cards.length} flashcards en Sets de Estudio.` },
+          { role: 'assistant', text: `**¡Listo!** Se crearon **${cards.length} flashcards** en Sets de Estudio.` },
         ]);
       } else {
-        const reply = await callAI(aiSettings, {
+        const reply = await callAIWithMeta(aiSettings, {
           prompt: userPrompt,
-          contextText: ctx.text,
-          imageDataUrl: ctx.imageDataUrl,
+          contextText: shouldCapture ? ctx.text : undefined,
+          imageDataUrl: shouldCapture ? ctx.imageDataUrl : undefined,
+          enableWebSearch: webSearch,
+          targetLanguage,
+          history: historySnapshot,
         });
-        setMessages((m) => [...m, { role: 'assistant', text: reply }]);
+        setMessages((m) => [
+          ...m,
+          { role: 'assistant', text: reply.text, sources: reply.sources },
+        ]);
       }
     } catch (err) {
       setMessages((m) => [
@@ -89,12 +106,38 @@ export function AIPanel({
           <div>
             <div style={{ fontSize: 14, fontWeight: 800 }}>{t(lang, 'aiTitle')}</div>
             <div style={{ fontSize: 11, color: 'var(--text-tertiary)' }}>
-              {keyReady ? `${aiSettings.provider.toUpperCase()} · ${aiSettings.provider === 'gemini' ? aiSettings.geminiModel : aiSettings.openaiModel}` : 'BYOK Local'}
+              {keyReady
+                ? `${aiSettings.provider.toUpperCase()} · ${aiSettings.provider === 'gemini' ? aiSettings.geminiModel : aiSettings.openaiModel}`
+                : 'BYOK Local · IGCSE / AS / A-Level'}
             </div>
           </div>
         </div>
         <button type="button" className="tab-close-btn" onClick={onClose} aria-label={t(lang, 'close')}>
           <X size={16} />
+        </button>
+      </div>
+
+      {/* Mode toggles: Web Search + Current Page */}
+      <div style={{ display: 'flex', gap: 6, padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className="pencil-badge"
+          aria-pressed={webSearch}
+          onClick={() => setWebSearch((v) => !v)}
+          title="Permite a la IA buscar en internet información actualizada, temarios y mark schemes"
+        >
+          <Globe size={13} aria-hidden="true" />
+          <span>{t(lang, 'aiWebSearch')}</span>
+        </button>
+        <button
+          type="button"
+          className="pencil-badge"
+          aria-pressed={includePage}
+          onClick={() => setIncludePage((v) => !v)}
+          title="Incluye la hoja actual como contexto (apágalo para preguntas generales sin leer la hoja)"
+        >
+          <FileText size={13} aria-hidden="true" />
+          <span>{t(lang, 'aiIncludePage')}</span>
         </button>
       </div>
 
@@ -112,19 +155,19 @@ export function AIPanel({
         )}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Resume de forma clara y estructurada todo el contenido de esta página (incluyendo escritura a mano).')}>
+          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Resume de forma clara y estructurada con negritas todo el contenido de esta página (incluyendo escritura a mano).', false, true)}>
             <FileText size={13} /> {t(lang, 'aiQuickSummarize')}
           </button>
-          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Transcribe exactamente todo el texto manuscrito e impreso visible en esta página.')}>
+          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Transcribe exactamente todo el texto manuscrito e impreso visible en esta página.', false, true)}>
             <ScanText size={13} /> {t(lang, 'aiQuickOCR')}
           </button>
-          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Identifica cualquier ecuación o problema matemático escrito en la página y resuélvelo paso a paso.')}>
+          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Identifica cualquier ecuación o problema matemático escrito en la página y resuélvelo paso a paso al estilo Mark Scheme (M1/A1).', false, true)}>
             <Calculator size={13} /> {t(lang, 'aiQuickMath')}
           </button>
-          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Reescribe y mejora la claridad, ortografía y estructura de los apuntes de esta página.')}>
+          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Reescribe y mejora la claridad, estructura y vocabulario técnico IGCSE/A-Level de los apuntes de esta página.', false, true)}>
             <Wand2 size={13} /> {t(lang, 'aiQuickImprove')}
           </button>
-          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Generar flashcards', true)}>
+          <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }} disabled={loading} onClick={() => runPrompt('Generar flashcards', true, true)}>
             <Layers size={13} /> {t(lang, 'aiQuickCards')}
           </button>
         </div>
@@ -134,25 +177,47 @@ export function AIPanel({
             <div
               key={i}
               style={{
-                padding: '9px 12px',
+                padding: '10px 12px',
                 borderRadius: 12,
                 fontSize: 13,
-                lineHeight: 1.45,
-                whiteSpace: 'pre-wrap',
+                lineHeight: 1.5,
                 alignSelf: m.role === 'user' ? 'flex-end' : 'stretch',
                 background: m.role === 'user' ? 'var(--accent)' : 'var(--bg-surface)',
                 color: m.role === 'user' ? 'var(--accent-contrast)' : 'var(--text-primary)',
                 border: m.role === 'assistant' ? '1px solid var(--border-subtle)' : 'none',
               }}
             >
-              {m.text}
+              {m.role === 'assistant' ? (
+                <MarkdownView content={m.text} />
+              ) : (
+                <span style={{ whiteSpace: 'pre-wrap' }}>{m.text}</span>
+              )}
+
+              {m.role === 'assistant' && m.sources && m.sources.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                  {m.sources.slice(0, 5).map((src, si) => (
+                    <a
+                      key={si}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="source-chip"
+                    >
+                      <Globe size={11} aria-hidden="true" />
+                      <span>{src.title.slice(0, 32)}</span>
+                      <ExternalLink size={10} aria-hidden="true" />
+                    </a>
+                  ))}
+                </div>
+              )}
+
               {m.role === 'assistant' && m.text.length > 0 && !m.text.startsWith('Error:') && (
                 <div style={{ marginTop: 8 }}>
                   <button
                     type="button"
                     className="btn-ghost"
                     style={{ minHeight: 26, fontSize: 11.5, padding: '0 8px', color: 'var(--accent)' }}
-                    onClick={() => onInsertTextToPage(m.text)}
+                    onClick={() => onInsertTextToPage(markdownToPlainText(m.text))}
                   >
                     + Insertar en página
                   </button>

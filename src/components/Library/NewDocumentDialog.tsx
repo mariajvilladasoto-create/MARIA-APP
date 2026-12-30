@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   CalendarDays,
   FileUp,
@@ -12,6 +13,8 @@ import {
 } from 'lucide-react';
 import type {
   CoverStyleId,
+  ExamBoard,
+  ExamLevel,
   Language,
   PaperColor,
   PaperTemplateId,
@@ -23,6 +26,7 @@ import { attachDialogLightDismiss } from '../../utils/dialogHelpers';
 
 export type NewItemKind =
   | 'notebook'
+  | 'exam'
   | 'planner'
   | 'pdf'
   | 'whiteboard'
@@ -39,6 +43,13 @@ export interface NewItemPayload {
   paperColor: PaperColor;
   folderColor: string;
   pdfFile?: File;
+  markSchemeFile?: File;
+  examLevel?: ExamLevel;
+  examBoard?: ExamBoard;
+  examSubject?: string;
+  examPaperCode?: string;
+  examDurationMinutes?: number;
+  examMaxMarks?: number;
 }
 
 interface NewDocumentDialogProps {
@@ -67,6 +78,13 @@ export function NewDocumentDialog({
   const [paperColor, setPaperColor] = useState<PaperColor>('white');
   const [folderColor, setFolderColor] = useState(FOLDER_COLORS[0]);
   const [pdfFile, setPdfFile] = useState<File | undefined>();
+  const [markSchemeFile, setMarkSchemeFile] = useState<File | undefined>();
+  const [examLevel, setExamLevel] = useState<ExamLevel>('IGCSE');
+  const [examBoard, setExamBoard] = useState<ExamBoard>('Cambridge (CAIE)');
+  const [examSubject, setExamSubject] = useState('Mathematics');
+  const [examPaperCode, setExamPaperCode] = useState('');
+  const [examDurationMinutes, setExamDurationMinutes] = useState(75);
+  const [examMaxMarks, setExamMaxMarks] = useState(80);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -76,6 +94,8 @@ export function NewDocumentDialog({
       setKind(initialKind);
       setTitle('');
       setPdfFile(undefined);
+      setMarkSchemeFile(undefined);
+      setExamPaperCode('');
       if (initialKind === 'planner') {
         setCoverId('five-year-linen');
         setPaperColor('cream');
@@ -116,19 +136,21 @@ export function NewDocumentDialog({
     setBusy(true);
     try {
       const defaultName =
-        kind === 'planner'
-          ? 'Planner 2027'
-          : kind === 'whiteboard'
-            ? 'Pizarra'
-            : kind === 'textdoc'
-              ? 'Documento'
-              : kind === 'folder'
-                ? 'Nueva Carpeta'
-                : kind === 'studyset'
-                  ? 'Nuevo Set de Estudio'
-                  : kind === 'pdf' && pdfFile
-                    ? pdfFile.name.replace(/\.pdf$/i, '')
-                    : 'Nuevo Cuaderno';
+        kind === 'exam'
+          ? `${examLevel} ${examSubject}${examPaperCode ? ` ${examPaperCode}` : ''}`
+          : kind === 'planner'
+            ? 'Planner 2027'
+            : kind === 'whiteboard'
+              ? 'Pizarra'
+              : kind === 'textdoc'
+                ? 'Documento'
+                : kind === 'folder'
+                  ? 'Nueva Carpeta'
+                  : kind === 'studyset'
+                    ? 'Nuevo Set de Estudio'
+                    : kind === 'pdf' && pdfFile
+                      ? pdfFile.name.replace(/\.pdf$/i, '')
+                      : 'Nuevo Cuaderno';
 
       await onSubmit({
         kind,
@@ -139,6 +161,13 @@ export function NewDocumentDialog({
         paperColor,
         folderColor,
         pdfFile,
+        markSchemeFile,
+        examLevel,
+        examBoard,
+        examSubject: examSubject.trim() || 'General',
+        examPaperCode: examPaperCode.trim() || undefined,
+        examDurationMinutes,
+        examMaxMarks,
       });
       handleClose();
     } finally {
@@ -148,6 +177,7 @@ export function NewDocumentDialog({
 
   const tabs: Array<{ id: NewItemKind; label: string; icon: React.ReactNode }> = [
     { id: 'notebook', label: t(lang, 'typeNotebook'), icon: <BookOpen size={16} /> },
+    { id: 'exam', label: t(lang, 'typeExam'), icon: <Award size={16} /> },
     { id: 'planner', label: t(lang, 'typePlanner'), icon: <CalendarDays size={16} /> },
     { id: 'pdf', label: t(lang, 'typePdf'), icon: <FileUp size={16} /> },
     { id: 'whiteboard', label: t(lang, 'typeWhiteboard'), icon: <LayoutGrid size={16} /> },
@@ -229,6 +259,61 @@ export function NewDocumentDialog({
               autoFocus
             />
           </label>
+
+          {kind === 'exam' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+                <label className="field-label">
+                  <span>Nivel</span>
+                  <select className="field-select" value={examLevel} onChange={(e) => setExamLevel(e.target.value as ExamLevel)}>
+                    <option value="IGCSE">IGCSE</option>
+                    <option value="AS">AS Level</option>
+                    <option value="A-Level">A-Level</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  <span>Junta examinadora</span>
+                  <select className="field-select" value={examBoard} onChange={(e) => setExamBoard(e.target.value as ExamBoard)}>
+                    <option value="Cambridge (CAIE)">Cambridge (CAIE)</option>
+                    <option value="Pearson Edexcel">Pearson Edexcel</option>
+                    <option value="AQA">AQA</option>
+                    <option value="OCR">OCR</option>
+                    <option value="OxfordAQA">OxfordAQA</option>
+                    <option value="IB">IB</option>
+                    <option value="Other">Otra</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  <span>Asignatura</span>
+                  <input className="field-input" value={examSubject} onChange={(e) => setExamSubject(e.target.value)} placeholder="Chemistry, Maths, Physics..." />
+                </label>
+                <label className="field-label">
+                  <span>Código de papel (opcional)</span>
+                  <input className="field-input" value={examPaperCode} onChange={(e) => setExamPaperCode(e.target.value)} placeholder="ej. 9701/22/M/J/23" />
+                </label>
+                <label className="field-label">
+                  <span>Tiempo oficial (min)</span>
+                  <input type="number" min={10} max={240} className="field-input" value={examDurationMinutes} onChange={(e) => setExamDurationMinutes(Number(e.target.value) || 60)} />
+                </label>
+                <label className="field-label">
+                  <span>Puntuación máxima</span>
+                  <input type="number" min={10} max={300} className="field-input" value={examMaxMarks} onChange={(e) => setExamMaxMarks(Number(e.target.value) || 80)} />
+                </label>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label className="field-label" style={{ border: '1.5px dashed var(--border-strong)', borderRadius: 12, padding: 12, alignItems: 'center', textAlign: 'center', cursor: 'pointer', background: 'var(--bg-app)' }}>
+                  <Upload size={18} style={{ color: 'var(--accent)' }} />
+                  <span style={{ fontSize: 12 }}>{pdfFile ? `Examen: ${pdfFile.name}` : 'PDF del Examen (opcional)'}</span>
+                  <input type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(e) => setPdfFile(e.target.files?.[0])} />
+                </label>
+                <label className="field-label" style={{ border: '1.5px dashed var(--border-strong)', borderRadius: 12, padding: 12, alignItems: 'center', textAlign: 'center', cursor: 'pointer', background: 'var(--bg-app)' }}>
+                  <Upload size={18} style={{ color: '#16A34A' }} />
+                  <span style={{ fontSize: 12 }}>{markSchemeFile ? `MS: ${markSchemeFile.name}` : 'PDF Mark Scheme (opcional)'}</span>
+                  <input type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(e) => setMarkSchemeFile(e.target.files?.[0])} />
+                </label>
+              </div>
+            </div>
+          )}
 
           {kind === 'pdf' && (
             <label

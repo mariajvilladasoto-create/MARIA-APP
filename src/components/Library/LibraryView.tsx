@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
 import {
+  Award,
+  Bell,
+  BookOpen,
   ChevronRight,
   Copy,
   Download,
@@ -20,24 +23,51 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { DocumentItem, FlashcardDeck, Folder, Language } from '../../types/models';
+import type {
+  AISettings,
+  DocumentItem,
+  ExamMasteryRating,
+  FlashcardDeck,
+  Folder,
+  Language,
+  MemoryBubble,
+  ReminderItem,
+  RevisionNote,
+  StudyPlan,
+} from '../../types/models';
 import { t } from '../../i18n/translations';
 import { NotebookCover } from '../../templates/covers';
 import { safeHidePopover, safeTogglePopover } from '../../utils/popoverFallback';
+import { ExamHubView } from './ExamHubView';
+import { RevisionHubView } from '../Revision/RevisionHubView';
+import { MemoraeView } from '../Memorae/MemoraeView';
 
-export type LibrarySection = 'documents' | 'favorites' | 'studysets' | 'trash';
+export type LibrarySection =
+  | 'documents'
+  | 'favorites'
+  | 'exams'
+  | 'revision'
+  | 'memorae'
+  | 'studysets'
+  | 'trash';
 
 interface LibraryViewProps {
   lang: Language;
+  customAiLanguage?: string;
+  aiSettings: AISettings;
   folders: Folder[];
   documents: DocumentItem[];
   decks: FlashcardDeck[];
+  revisionNotes: RevisionNote[];
+  studyPlans: StudyPlan[];
+  reminders: ReminderItem[];
+  bubbles: MemoryBubble[];
   pageCounts: Record<string, number>;
   applePencilOnly: boolean;
   activeSection: LibrarySection;
   onChangeSection: (section: LibrarySection) => void;
   onOpenDocument: (docId: string) => void;
-  onNewClick: (kind?: 'notebook' | 'planner' | 'pdf' | 'whiteboard' | 'textdoc' | 'folder' | 'studyset') => void;
+  onNewClick: (kind?: 'notebook' | 'exam' | 'planner' | 'pdf' | 'whiteboard' | 'textdoc' | 'folder' | 'studyset') => void;
   onToggleFavorite: (doc: DocumentItem) => void;
   onRenameDocument: (doc: DocumentItem) => void;
   onDuplicateDocument: (doc: DocumentItem) => void;
@@ -54,13 +84,31 @@ interface LibraryViewProps {
   onOpenStudyDeck: (deckId: string) => void;
   onDeleteDeck: (deckId: string) => void;
   onTogglePalmRejection: () => void;
+  onUpdateExamMastery: (doc: DocumentItem, status: 'pending' | 'completed', mastery?: ExamMasteryRating) => void;
+  onSaveRevisionNote: (note: RevisionNote) => Promise<void>;
+  onDeleteRevisionNote: (id: string) => Promise<void>;
+  onSaveStudyPlan: (plan: StudyPlan) => Promise<void>;
+  onDeleteStudyPlan: (id: string) => Promise<void>;
+  onSyncPlanToMemorae: (plan: StudyPlan) => Promise<number>;
+  onCreateDeckFromNote: (note: RevisionNote) => Promise<void>;
+  onSaveReminder: (item: ReminderItem) => Promise<void>;
+  onDeleteReminder: (id: string) => Promise<void>;
+  onSaveBubble: (bubble: MemoryBubble) => Promise<void>;
+  onDeleteBubble: (id: string) => Promise<void>;
+  onNotify: (msg: string) => void;
 }
 
 export function LibraryView({
   lang,
+  customAiLanguage,
+  aiSettings,
   folders,
   documents,
   decks,
+  revisionNotes,
+  studyPlans,
+  reminders,
+  bubbles,
   pageCounts,
   applePencilOnly,
   activeSection,
@@ -83,6 +131,18 @@ export function LibraryView({
   onOpenStudyDeck,
   onDeleteDeck,
   onTogglePalmRejection,
+  onUpdateExamMastery,
+  onSaveRevisionNote,
+  onDeleteRevisionNote,
+  onSaveStudyPlan,
+  onDeleteStudyPlan,
+  onSyncPlanToMemorae,
+  onCreateDeckFromNote,
+  onSaveReminder,
+  onDeleteReminder,
+  onSaveBubble,
+  onDeleteBubble,
+  onNotify,
 }: LibraryViewProps) {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -140,13 +200,21 @@ export function LibraryView({
   const sectionHeading =
     activeSection === 'favorites'
       ? t(lang, 'favorites')
-      : activeSection === 'studysets'
-        ? t(lang, 'studySets')
-        : activeSection === 'trash'
-          ? t(lang, 'trash')
-          : breadcrumbs.length > 0
-            ? breadcrumbs[breadcrumbs.length - 1].name
-            : t(lang, 'documents');
+      : activeSection === 'exams'
+        ? t(lang, 'exams')
+        : activeSection === 'revision'
+          ? t(lang, 'revisionHub')
+          : activeSection === 'memorae'
+            ? t(lang, 'memoraeHub')
+            : activeSection === 'studysets'
+              ? t(lang, 'studySets')
+              : activeSection === 'trash'
+                ? t(lang, 'trash')
+                : breadcrumbs.length > 0
+                  ? breadcrumbs[breadcrumbs.length - 1].name
+                  : t(lang, 'documents');
+
+  const pendingRemindersCount = reminders.filter((r) => !r.completed).length;
 
   const formatDate = (ms: number) =>
     new Date(ms).toLocaleDateString(lang === 'es' ? 'es-ES' : 'en-US', {
@@ -206,6 +274,50 @@ export function LibraryView({
         >
           <Star size={18} aria-hidden="true" />
           <span>{t(lang, 'favorites')}</span>
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-nav-btn"
+          aria-pressed={activeSection === 'exams'}
+          onClick={() => {
+            onChangeSection('exams');
+            setSidebarOpen(false);
+          }}
+        >
+          <Award size={18} aria-hidden="true" />
+          <span>{t(lang, 'exams')}</span>
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-nav-btn"
+          aria-pressed={activeSection === 'revision'}
+          onClick={() => {
+            onChangeSection('revision');
+            setSidebarOpen(false);
+          }}
+        >
+          <BookOpen size={18} aria-hidden="true" />
+          <span>{t(lang, 'revisionHub')}</span>
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-nav-btn"
+          aria-pressed={activeSection === 'memorae'}
+          onClick={() => {
+            onChangeSection('memorae');
+            setSidebarOpen(false);
+          }}
+        >
+          <Bell size={18} aria-hidden="true" />
+          <span style={{ flex: 1 }}>{t(lang, 'memoraeHub')}</span>
+          {pendingRemindersCount > 0 && (
+            <span className="badge-pill" style={{ padding: '1px 7px', fontSize: 11 }}>
+              {pendingRemindersCount}
+            </span>
+          )}
         </button>
 
         <button
@@ -300,7 +412,11 @@ export function LibraryView({
             />
           </div>
 
-          {activeSection !== 'trash' && activeSection !== 'studysets' && (
+          {activeSection !== 'trash' &&
+            activeSection !== 'studysets' &&
+            activeSection !== 'exams' &&
+            activeSection !== 'revision' &&
+            activeSection !== 'memorae' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <select
                 id="library-sort-select"
@@ -390,7 +506,44 @@ export function LibraryView({
         )}
 
         <div className="library-content">
-          {activeSection === 'studysets' ? (
+          {activeSection === 'exams' ? (
+            <ExamHubView
+              lang={lang}
+              documents={documents}
+              onOpenDocument={onOpenDocument}
+              onCreateExam={() => onNewClick('exam')}
+              onUpdateExamMastery={onUpdateExamMastery}
+            />
+          ) : activeSection === 'revision' ? (
+            <RevisionHubView
+              lang={lang}
+              customAiLanguage={customAiLanguage}
+              aiSettings={aiSettings}
+              revisionNotes={revisionNotes}
+              studyPlans={studyPlans}
+              examDocuments={documents.filter((d) => !d.trashedAt && d.examMeta)}
+              onSaveRevisionNote={onSaveRevisionNote}
+              onDeleteRevisionNote={onDeleteRevisionNote}
+              onSaveStudyPlan={onSaveStudyPlan}
+              onDeleteStudyPlan={onDeleteStudyPlan}
+              onSyncPlanToMemorae={onSyncPlanToMemorae}
+              onCreateDeckFromNote={onCreateDeckFromNote}
+              onOpenDocument={onOpenDocument}
+              onNotify={onNotify}
+            />
+          ) : activeSection === 'memorae' ? (
+            <MemoraeView
+              reminders={reminders}
+              bubbles={bubbles}
+              studyPlans={studyPlans}
+              onSaveReminder={onSaveReminder}
+              onDeleteReminder={onDeleteReminder}
+              onSaveBubble={onSaveBubble}
+              onDeleteBubble={onDeleteBubble}
+              onOpenDocument={onOpenDocument}
+              onNotify={onNotify}
+            />
+          ) : activeSection === 'studysets' ? (
             <div className="docs-grid">
               {decks.map((deck) => {
                 const mastered = deck.cards.filter((c) => c.mastery >= 2).length;
