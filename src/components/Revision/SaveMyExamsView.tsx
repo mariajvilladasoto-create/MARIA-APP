@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  Award,
   BellPlus,
   BookOpen,
   CalendarDays,
@@ -8,15 +7,18 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
   GraduationCap,
+  Landmark,
   Layers,
   Plus,
   Sparkles,
   Target,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import type {
@@ -34,6 +36,11 @@ import {
   buildTopicQuestionsPrompt,
   getSyllabusForSubject,
 } from '../../data/syllabusCatalog';
+import {
+  getOfficialPapersForProfile,
+  getPmtRevisionBoardUrl,
+  type OfficialPaperSpec,
+} from '../../data/pmtCatalog';
 import { masteryInfo } from '../../engine/examEngine';
 import { buildRevisionNotePrompt, generateStudyPlanSessions } from '../../engine/studyPlanEngine';
 import { callAIWithMeta, hasActiveAIKey } from '../../services/aiClient';
@@ -54,7 +61,7 @@ interface SaveMyExamsViewProps {
   onSyncPlanToMemorae: (plan: StudyPlan) => Promise<number>;
   onCreateDeckFromNote: (note: RevisionNote) => Promise<void>;
   onOpenDocument: (docId: string) => void;
-  onCreateExam: () => void;
+  onCreateExam: (prefill?: OfficialPaperSpec) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -168,6 +175,12 @@ export function SaveMyExamsView({
       d.examMeta &&
       (d.examMeta.subject.toLowerCase().includes(safeSubject.toLowerCase()) ||
         safeSubject.toLowerCase().includes(d.examMeta.subject.toLowerCase()))
+  );
+
+  const pmtRevisionUrl = getPmtRevisionBoardUrl(safeSubject, studentProfile.level, studentProfile.board);
+  const officialSubjectPapers = useMemo(
+    () => getOfficialPapersForProfile(safeSubject, studentProfile.level, studentProfile.board),
+    [safeSubject, studentProfile.level, studentProfile.board]
   );
 
   const handleGenerateRevisionNote = async () => {
@@ -424,7 +437,7 @@ Evalúa exactamente:
       </div>
 
       {/* Main Split: Left Syllabus Tree + Right 4-Tab Workspace */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(230px, 285px) 1fr', gap: 14, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: 14, alignItems: 'start' }}>
         {/* Left: Official Syllabus Tree */}
         <aside className="hub-card" style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12 }}>
           <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-tertiary)', textTransform: 'uppercase' }}>
@@ -580,6 +593,44 @@ Evalúa exactamente:
           {/* TAB 2: TOPIC QUESTIONS (EASY / MEDIUM / HARD + MARK SCHEME + SMART MARK) */}
           {innerTab === 'questions' && activeSubtopic && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* Official PMT Questions by Topic Banner */}
+              <div className="hub-card" style={{ background: 'var(--accent-soft)', borderColor: 'var(--accent)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <strong style={{ fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Landmark size={15} style={{ color: 'var(--accent)' }} /> Preguntas Oficiales por Tema (Physics &amp; Maths Tutor · QP + MS)
+                  </strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    Descarga los packs oficiales <code>QP.pdf</code> + <code>MS.pdf</code> de {studentProfile.board} {studentProfile.level} {safeSubject} y súbelos aquí para resolverlos con Apple Pencil.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <a href={pmtRevisionUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary" style={{ minHeight: 32, fontSize: 12, textDecoration: 'none' }}>
+                    <ExternalLink size={13} /> Abrir en PMT
+                  </a>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ minHeight: 32, fontSize: 12 }}
+                    onClick={() =>
+                      onCreateExam({
+                        id: `topic-${activeSubtopic.subtopic.id}`,
+                        title: `Topic Qs Oficiales · ${activeSubtopic.subtopic.title}`,
+                        paperCode: activeSubtopic.subtopic.code,
+                        level: studentProfile.level,
+                        board: studentProfile.board,
+                        subject: safeSubject,
+                        durationMinutes: 45,
+                        maxMarks: 40,
+                        sessions: ['2022-2024'],
+                        pmtUrl: pmtRevisionUrl,
+                      })
+                    }
+                  >
+                    <Upload size={13} /> Cargar PDF (QP + MS)
+                  </button>
+                </div>
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button type="button" className="pencil-badge" aria-pressed={difficultyFilter === 'all'} onClick={() => setDifficultyFilter('all')}>
@@ -692,33 +743,51 @@ Evalúa exactamente:
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <strong style={{ fontSize: 14.5 }}>
-                  Past Papers &amp; Mark Schemes · {safeSubject} ({studentProfile.level} · {studentProfile.board})
+                  🏛️ Past Papers Oficiales (PMT) · {safeSubject} ({studentProfile.level} · {studentProfile.board})
                 </strong>
-                <button type="button" className="btn-primary" onClick={onCreateExam} style={{ minHeight: 34, fontSize: 12.5 }}>
-                  <Plus size={14} /> Importar / Crear Past Paper
+                <button type="button" className="btn-primary" onClick={() => onCreateExam()} style={{ minHeight: 34, fontSize: 12.5 }}>
+                  <Plus size={14} /> Subir Past Paper PDF
                 </button>
               </div>
-              {subjectExams.length === 0 ? (
-                <div className="hub-card empty-state" style={{ padding: 28 }}>
-                  <Award size={32} style={{ opacity: 0.45 }} />
-                  <p style={{ margin: 0 }}>
-                    Aún no tienes Past Papers de <strong>{safeSubject}</strong>. Sube un PDF oficial o crea uno para cronometrarlo y corregirlo con Mark Scheme.
-                  </p>
-                </div>
-              ) : (
-                subjectExams.map((ex) => (
-                  <div key={ex.id} className="hub-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <div>
-                      <strong style={{ fontSize: 14.5 }}>{ex.title}</strong>
-                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {ex.examMeta?.board} · {ex.examMeta?.paperCode || ex.examMeta?.level} · ⏱️ {ex.examMeta?.durationMinutes} min
-                      </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 }}>
+                {officialSubjectPapers.map((p) => (
+                  <article key={p.id} className="hub-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                      <span className="badge-pill">{p.paperCode}</span>
+                      <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>⏱️ {p.durationMinutes}m · {p.maxMarks} marks</span>
                     </div>
-                    <button type="button" className="btn-primary" style={{ minHeight: 32, fontSize: 12 }} onClick={() => onOpenDocument(ex.id)}>
-                      Abrir Examen
-                    </button>
-                  </div>
-                ))
+                    <strong style={{ fontSize: 13.5 }}>{p.title}</strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>{p.sessions.join(' · ')}</div>
+                    <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
+                      <a href={p.pmtUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary" style={{ flex: 1, minHeight: 30, fontSize: 11.5, textDecoration: 'none', justifyContent: 'center' }}>
+                        <ExternalLink size={12} /> PMT QP/MS
+                      </a>
+                      <button type="button" className="btn-primary" style={{ flex: 1, minHeight: 30, fontSize: 11.5 }} onClick={() => onCreateExam(p)}>
+                        <Upload size={12} /> Cargar aquí
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              {subjectExams.length > 0 && (
+                <>
+                  <strong style={{ fontSize: 13.5, marginTop: 6 }}>Tus exámenes ya cargados en MARIA-APP ({subjectExams.length})</strong>
+                  {subjectExams.map((ex) => (
+                    <div key={ex.id} className="hub-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <div>
+                        <strong style={{ fontSize: 14 }}>{ex.title}</strong>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                          {ex.examMeta?.board} · {ex.examMeta?.paperCode || ex.examMeta?.level} · ⏱️ {ex.examMeta?.durationMinutes} min
+                        </div>
+                      </div>
+                      <button type="button" className="btn-primary" style={{ minHeight: 32, fontSize: 12 }} onClick={() => onOpenDocument(ex.id)}>
+                        Abrir Examen
+                      </button>
+                    </div>
+                  ))}
+                </>
               )}
             </div>
           )}

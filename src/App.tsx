@@ -46,6 +46,7 @@ import { WhiteboardWorkspace } from './components/Whiteboard/WhiteboardWorkspace
 import { TextDocWorkspace } from './components/TextDoc/TextDocWorkspace';
 import { StudySetsWorkspace } from './components/StudySets/StudySetsWorkspace';
 import { OnboardingWizard } from './components/Onboarding/OnboardingWizard';
+import type { OfficialPaperSpec } from './data/pmtCatalog';
 
 export function App() {
   const [ready, setReady] = useState(false);
@@ -69,6 +70,7 @@ export function App() {
 
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [newDialogKind, setNewDialogKind] = useState<NewItemKind>('notebook');
+  const [prefillExam, setPrefillExam] = useState<OfficialPaperSpec | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -569,8 +571,9 @@ export function App() {
           activeSection={librarySection}
           onChangeSection={setLibrarySection}
           onOpenDocument={openDocument}
-          onNewClick={(kind) => {
-            setNewDialogKind(kind ?? 'notebook');
+          onNewClick={(kind, prefill) => {
+            setPrefillExam(prefill ?? null);
+            setNewDialogKind(prefill ? 'exam' : (kind ?? 'notebook'));
             setNewDialogOpen(true);
           }}
           onToggleFavorite={async (doc) => {
@@ -743,7 +746,11 @@ export function App() {
         lang={appSettings.language}
         initialKind={newDialogKind}
         studentProfile={appSettings.studentProfile}
-        onClose={() => setNewDialogOpen(false)}
+        prefillExam={prefillExam}
+        onClose={() => {
+          setNewDialogOpen(false);
+          setPrefillExam(null);
+        }}
         onSubmit={handleCreateItem}
       />
 

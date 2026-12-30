@@ -24,6 +24,7 @@ import { t, type TranslationKey } from '../../i18n/translations';
 import { COVER_OPTIONS, NotebookCover } from '../../templates/covers';
 import { PAPER_TEMPLATE_LIST } from '../../templates/paperTemplates';
 import { attachDialogLightDismiss } from '../../utils/dialogHelpers';
+import type { OfficialPaperSpec } from '../../data/pmtCatalog';
 
 export type NewItemKind =
   | 'notebook'
@@ -58,6 +59,7 @@ interface NewDocumentDialogProps {
   lang: Language;
   initialKind?: NewItemKind;
   studentProfile?: StudentProfile;
+  prefillExam?: OfficialPaperSpec | null;
   onClose: () => void;
   onSubmit: (payload: NewItemPayload) => Promise<void> | void;
 }
@@ -69,6 +71,7 @@ export function NewDocumentDialog({
   lang,
   initialKind = 'notebook',
   studentProfile,
+  prefillExam,
   onClose,
   onSubmit,
 }: NewDocumentDialogProps) {
@@ -94,15 +97,24 @@ export function NewDocumentDialog({
     const dialog = ref.current;
     if (!dialog) return;
     if (open) {
-      setKind(initialKind);
-      setTitle('');
+      setKind(prefillExam ? 'exam' : initialKind);
+      setTitle(prefillExam ? prefillExam.title : '');
       setPdfFile(undefined);
       setMarkSchemeFile(undefined);
-      setExamPaperCode('');
-      if (studentProfile) {
-        setExamLevel(studentProfile.level);
-        setExamBoard(studentProfile.board);
-        if (studentProfile.subjects[0]) setExamSubject(studentProfile.subjects[0]);
+      if (prefillExam) {
+        setExamLevel(prefillExam.level);
+        setExamBoard(prefillExam.board);
+        setExamSubject(prefillExam.subject);
+        setExamPaperCode(prefillExam.paperCode);
+        setExamDurationMinutes(prefillExam.durationMinutes);
+        setExamMaxMarks(prefillExam.maxMarks);
+      } else {
+        setExamPaperCode('');
+        if (studentProfile) {
+          setExamLevel(studentProfile.level);
+          setExamBoard(studentProfile.board);
+          if (studentProfile.subjects[0]) setExamSubject(studentProfile.subjects[0]);
+        }
       }
       if (initialKind === 'planner') {
         setCoverId('five-year-linen');
@@ -117,7 +129,7 @@ export function NewDocumentDialog({
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [open, initialKind]);
+  }, [open, initialKind, prefillExam, studentProfile]);
 
   useEffect(() => attachDialogLightDismiss(ref.current), []);
 

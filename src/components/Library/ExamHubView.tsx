@@ -1,32 +1,51 @@
 import { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Clock, Plus, Sparkles } from 'lucide-react';
+import { Award, CheckCircle2, Clock, ExternalLink, Landmark, Plus, Sparkles, Upload } from 'lucide-react';
 import type {
   DocumentItem,
   ExamLevel,
   ExamMasteryRating,
   Language,
+  StudentProfile,
 } from '../../types/models';
 import { t } from '../../i18n/translations';
 import { computeExamStats, formatDuration, masteryInfo, medalInfo } from '../../engine/examEngine';
+import {
+  getOfficialPapersForProfile,
+  getPmtPastPapersHubUrl,
+  type OfficialPaperSpec,
+} from '../../data/pmtCatalog';
 
 interface ExamHubViewProps {
   lang: Language;
+  studentProfile: StudentProfile;
   documents: DocumentItem[];
   onOpenDocument: (docId: string) => void;
-  onCreateExam: () => void;
+  onCreateExam: (prefill?: OfficialPaperSpec) => void;
   onUpdateExamMastery: (doc: DocumentItem, status: 'pending' | 'completed', mastery?: ExamMasteryRating) => void;
 }
 
 export function ExamHubView({
   lang,
+  studentProfile,
   documents,
   onOpenDocument,
   onCreateExam,
   onUpdateExamMastery,
 }: ExamHubViewProps) {
   const [levelFilter, setLevelFilter] = useState<'ALL' | ExamLevel>('ALL');
-  const [tab, setTab] = useState<'pending' | 'completed'>('pending');
+  const [tab, setTab] = useState<'official' | 'pending' | 'completed'>('official');
   const [masteryFilter, setMasteryFilter] = useState<'ALL' | ExamMasteryRating>('ALL');
+  const subjects = studentProfile.subjects.length
+    ? studentProfile.subjects
+    : ['Mathematics', 'Chemistry', 'Physics', 'Biology'];
+  const [officialSubject, setOfficialSubject] = useState<string>(subjects[0]);
+  const safeSubject = subjects.includes(officialSubject) ? officialSubject : subjects[0];
+
+  const officialPapers = useMemo(
+    () => getOfficialPapersForProfile(safeSubject, studentProfile.level, studentProfile.board),
+    [safeSubject, studentProfile.level, studentProfile.board]
+  );
+  const pmtHubUrl = getPmtPastPapersHubUrl(safeSubject, studentProfile.level);
 
   const exams = useMemo(
     () =>
@@ -76,6 +95,14 @@ export function ExamHubView({
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             type="button"
+            className={tab === 'official' ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => setTab('official')}
+            style={{ minHeight: 36 }}
+          >
+            <Landmark size={15} /> Exámenes Oficiales (PMT)
+          </button>
+          <button
+            type="button"
             className={tab === 'pending' ? 'btn-primary' : 'btn-secondary'}
             onClick={() => setTab('pending')}
             style={{ minHeight: 36 }}
@@ -93,22 +120,102 @@ export function ExamHubView({
         </div>
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          {(['ALL', 'IGCSE', 'AS', 'A-Level'] as const).map((lvl) => (
-            <button
-              key={lvl}
-              type="button"
-              className="pencil-badge"
-              aria-pressed={levelFilter === lvl}
-              onClick={() => setLevelFilter(lvl)}
-            >
-              {lvl === 'ALL' ? 'Todos' : lvl}
-            </button>
-          ))}
-          <button type="button" className="btn-primary" onClick={onCreateExam} style={{ minHeight: 36 }}>
-            <Plus size={15} /> Nuevo Examen
+          {tab !== 'official' &&
+            (['ALL', 'IGCSE', 'AS', 'A-Level'] as const).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                className="pencil-badge"
+                aria-pressed={levelFilter === lvl}
+                onClick={() => setLevelFilter(lvl)}
+              >
+                {lvl === 'ALL' ? 'Todos' : lvl}
+              </button>
+            ))}
+          <button type="button" className="btn-primary" onClick={() => onCreateExam()} style={{ minHeight: 36 }}>
+            <Plus size={15} /> Subir Examen Oficial
           </button>
         </div>
       </div>
+
+      {/* OFFICIAL PMT CATALOG TAB */}
+      {tab === 'official' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="hub-card" style={{ background: 'linear-gradient(135deg, var(--accent-soft), var(--bg-surface))', borderColor: 'var(--accent)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <strong style={{ fontSize: 14.5 }}>
+                🏛️ Exámenes Oficiales Reales · {studentProfile.level} · {studentProfile.board}
+              </strong>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                Abre el papel oficial (<code>QP</code> + <code>MS</code>) en Physics &amp; Maths Tutor y cárgalo en 1 clic con el tiempo oficial y marks ya configurados.
+              </div>
+            </div>
+            <a href={pmtHubUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary" style={{ minHeight: 34, fontSize: 12.5, textDecoration: 'none' }}>
+              <ExternalLink size={14} /> Ver todos en PMT ({safeSubject})
+            </a>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {subjects.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className="pencil-badge"
+                aria-pressed={safeSubject === s}
+                onClick={() => setOfficialSubject(s)}
+                style={{ minHeight: 32 }}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
+            {officialPapers.map((p) => (
+              <article key={p.id} className="hub-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="badge-pill">{p.paperCode}</span>
+                  <span className="badge-pill" style={{ background: 'var(--bg-muted)', color: 'var(--text-secondary)' }}>
+                    ⏱️ {p.durationMinutes} min · {p.maxMarks} marks
+                  </span>
+                </div>
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>{p.title}</h3>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Sesiones oficiales: <strong>{p.sessions.join(' · ')}</strong>
+                </div>
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  <span className="badge-pill" style={{ background: 'rgba(0,122,255,0.12)', color: '#007AFF' }}>QP Oficial</span>
+                  <span className="badge-pill" style={{ background: 'rgba(22,163,74,0.14)', color: '#15803D' }}>MS Oficial</span>
+                  {p.hasModelAnswers && <span className="badge-pill" style={{ background: 'rgba(124,58,237,0.14)', color: '#7C3AED' }}>Model Answers</span>}
+                  {p.hasVideoSolutions && <span className="badge-pill" style={{ background: 'rgba(220,38,38,0.14)', color: '#B91C1C' }}>Video Solutions</span>}
+                </div>
+                {p.formulaSheetNote && (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>📐 Incluye: {p.formulaSheetNote}</div>
+                )}
+                <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 6, flexWrap: 'wrap' }}>
+                  <a
+                    href={p.pmtUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary"
+                    style={{ flex: 1, minHeight: 34, fontSize: 12, textDecoration: 'none', justifyContent: 'center' }}
+                  >
+                    <ExternalLink size={13} /> Abrir QP + MS en PMT
+                  </a>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ flex: 1, minHeight: 34, fontSize: 12 }}
+                    onClick={() => onCreateExam(p)}
+                  >
+                    <Upload size={13} /> Cargar QP + MS aquí
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Sub-filter for Completed Exams (He sabido hacerlo / Regular / No he sabido) */}
       {tab === 'completed' && (
@@ -135,7 +242,8 @@ export function ExamHubView({
         </div>
       )}
 
-      {/* Exam Cards */}
+      {/* Exam Cards (Pending / Completed) */}
+      {tab !== 'official' && (
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 14 }}>
         {(tab === 'pending' ? pendingExams : filteredCompleted).map((doc) => {
           const meta = doc.examMeta!;
@@ -229,14 +337,15 @@ export function ExamHubView({
           );
         })}
       </div>
+      )}
 
-      {(tab === 'pending' ? pendingExams : filteredCompleted).length === 0 && (
+      {tab !== 'official' && (tab === 'pending' ? pendingExams : filteredCompleted).length === 0 && (
         <div className="empty-state" style={{ padding: '36px 20px' }}>
           <Award size={38} style={{ opacity: 0.45 }} />
           <h3>No hay exámenes en esta categoría</h3>
-          <p>Importa un past paper PDF o crea un examen IGCSE / AS / A-Level para cronometrarlo y corregirlo con Mark Scheme.</p>
-          <button type="button" className="btn-primary" onClick={onCreateExam}>
-            <Sparkles size={15} /> Crear Examen
+          <p>Importa un past paper PDF o elige uno en Exámenes Oficiales (PMT) para cronometrarlo y corregirlo con Mark Scheme.</p>
+          <button type="button" className="btn-primary" onClick={() => onCreateExam()}>
+            <Sparkles size={15} /> Subir Examen Oficial
           </button>
         </div>
       )}

@@ -49,6 +49,7 @@ import { ExamHubView } from './ExamHubView';
 import { SaveMyExamsView } from '../Revision/SaveMyExamsView';
 import { MemoraeView } from '../Memorae/MemoraeView';
 import { KnowunityView } from '../Knowunity/KnowunityView';
+import type { OfficialPaperSpec } from '../../data/pmtCatalog';
 
 export type LibrarySection =
   | 'documents'
@@ -81,7 +82,10 @@ interface LibraryViewProps {
   activeSection: LibrarySection;
   onChangeSection: (section: LibrarySection) => void;
   onOpenDocument: (docId: string) => void;
-  onNewClick: (kind?: 'notebook' | 'exam' | 'planner' | 'pdf' | 'whiteboard' | 'textdoc' | 'folder' | 'studyset') => void;
+  onNewClick: (
+    kind?: 'notebook' | 'exam' | 'planner' | 'pdf' | 'whiteboard' | 'textdoc' | 'folder' | 'studyset',
+    prefillExam?: OfficialPaperSpec
+  ) => void;
   onToggleFavorite: (doc: DocumentItem) => void;
   onRenameDocument: (doc: DocumentItem) => void;
   onDuplicateDocument: (doc: DocumentItem) => void;
@@ -578,9 +582,10 @@ export function LibraryView({
           {activeSection === 'exams' ? (
             <ExamHubView
               lang={lang}
+              studentProfile={studentProfile}
               documents={documents}
               onOpenDocument={onOpenDocument}
-              onCreateExam={() => onNewClick('exam')}
+              onCreateExam={(prefill) => onNewClick('exam', prefill)}
               onUpdateExamMastery={onUpdateExamMastery}
             />
           ) : activeSection === 'revision' ? (
@@ -599,7 +604,7 @@ export function LibraryView({
               onSyncPlanToMemorae={onSyncPlanToMemorae}
               onCreateDeckFromNote={onCreateDeckFromNote}
               onOpenDocument={onOpenDocument}
-              onCreateExam={() => onNewClick('exam')}
+              onCreateExam={(prefill) => onNewClick('exam', prefill)}
               onNotify={onNotify}
             />
           ) : activeSection === 'knowunity' ? (
