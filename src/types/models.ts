@@ -422,6 +422,46 @@ export interface AISettings {
   openaiModel: string;
 }
 
+export interface QuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface QuizSet {
+  id: string;
+  title: string;
+  subject: string;
+  level: ExamLevel;
+  board: ExamBoard;
+  questions: QuizQuestion[];
+  bestScorePct?: number;
+  createdAt: number;
+}
+
+export interface KnowCard {
+  id: string;
+  title: string;
+  author: string;
+  subject: string;
+  level: ExamLevel;
+  tags: string[];
+  contentMarkdown: string;
+  likes: number;
+  saved: boolean;
+  isTopNote?: boolean;
+  createdAt: number;
+}
+
+export interface StudyGamification {
+  xp: number;
+  streakDays: number;
+  lastStudyDateISO?: string;
+  quizzesCompleted: number;
+}
+
 export interface AppSettings {
   id: 'app-settings';
   language: Language;
@@ -433,6 +473,7 @@ export interface AppSettings {
   quickColors: [string, string, string];
   quickWidths: [number, number, number];
   studentProfile?: StudentProfile;
+  gamification?: StudyGamification;
 }
 
 export interface SelectionState {

@@ -8,10 +8,12 @@ import type {
   DocumentItem,
   FlashcardDeck,
   Folder,
+  KnowCard,
   MemoryBubble,
   PageData,
   PaperColor,
   PaperTemplateId,
+  QuizSet,
   ReminderItem,
   RevisionNote,
   StudyPlan,
@@ -31,6 +33,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     level: 'IGCSE',
     board: 'Pearson Edexcel',
     subjects: ['Mathematics', 'Chemistry', 'Physics', 'Biology'],
+  },
+  gamification: {
+    xp: 120,
+    streakDays: 1,
+    quizzesCompleted: 0,
   },
 };
 
@@ -99,6 +106,8 @@ export class MariaDatabase extends Dexie {
   studyPlans!: Table<StudyPlan, string>;
   reminders!: Table<ReminderItem, string>;
   memoryBubbles!: Table<MemoryBubble, string>;
+  quizzes!: Table<QuizSet, string>;
+  knows!: Table<KnowCard, string>;
 
   constructor() {
     super('MariaAppDB_v1');
@@ -123,6 +132,21 @@ export class MariaDatabase extends Dexie {
       studyPlans: 'id, level, examDateISO, updatedAt',
       reminders: 'id, dueAt, completed, category, createdAt',
       memoryBubbles: 'id, createdAt',
+    });
+    this.version(3).stores({
+      folders: 'id, parentId, trashedAt, updatedAt',
+      documents: 'id, folderId, type, favorite, trashedAt, updatedAt',
+      pages: 'id, documentId, [documentId+order], bookmarked',
+      blobs: 'id',
+      audioClips: 'id, documentId, pageId, createdAt',
+      decks: 'id, updatedAt',
+      settings: 'id',
+      revisionNotes: 'id, level, board, subject, confidence, updatedAt',
+      studyPlans: 'id, level, examDateISO, updatedAt',
+      reminders: 'id, dueAt, completed, category, createdAt',
+      memoryBubbles: 'id, createdAt',
+      quizzes: 'id, subject, level, createdAt',
+      knows: 'id, subject, level, saved, createdAt',
     });
   }
 }
@@ -1226,5 +1250,115 @@ export async function seedStudySuiteIfEmpty(): Promise<void> {
       await db.reminders.bulkPut(sampleReminders);
       await db.memoryBubbles.bulkPut(sampleBubbles);
     });
+  }
+
+  const [existingQuizzes, existingKnows] = await Promise.all([
+    db.quizzes.count(),
+    db.knows.count(),
+  ]);
+
+  if (existingQuizzes === 0) {
+    const sampleQuizzes: QuizSet[] = [
+      {
+        id: 'quiz-chem-bonding',
+        title: 'Chemical Bonding & Ionisation Energy (Quick Quiz)',
+        subject: 'Chemistry',
+        level: 'AS',
+        board: 'Pearson Edexcel',
+        createdAt: now - 70000,
+        questions: [
+          {
+            id: 'qq-1',
+            question: 'Which statement accurately defines ionic bonding according to official mark schemes?',
+            options: [
+              'Sharing of a pair of electrons between two non-metals',
+              'Electrostatic attraction between oppositely charged ions',
+              'Attraction between positive metal ions and delocalised electrons',
+              'Weak London forces between temporary dipoles',
+            ],
+            correctIndex: 1,
+            explanation: 'Ionic bonding is always defined as the **electrostatic attraction between oppositely charged ions** (B1 mark).',
+          },
+          {
+            id: 'qq-2',
+            question: 'Why is the first ionisation energy of Aluminium lower than Magnesium?',
+            options: [
+              'Aluminium has fewer protons than Magnesium',
+              'Aluminium’s outer electron is in a 3p subshell which is higher in energy and more shielded than 3s',
+              'Magnesium has a smaller nuclear charge',
+              'Aluminium forms metallic bonds',
+            ],
+            correctIndex: 1,
+            explanation: 'The outer electron in Al is in **3p** (higher energy + more shielded by 3s electrons), so less energy is required to remove it.',
+          },
+          {
+            id: 'qq-3',
+            question: 'Which molecules can form hydrogen bonds with each other?',
+            options: ['CH₄ and CO₂', 'HCl and H₂S', 'H₂O, NH₃ and HF', 'Cl₂ and Br₂'],
+            correctIndex: 2,
+            explanation: 'Hydrogen bonding requires H covalently bonded directly to **N, O, or F** and a lone pair on N, O, or F.',
+          },
+        ],
+      },
+      {
+        id: 'quiz-math-quad',
+        title: 'Quadratics & Differentiation (IGCSE / A-Level Quiz)',
+        subject: 'Mathematics',
+        level: 'A-Level',
+        board: 'Pearson Edexcel',
+        createdAt: now - 60000,
+        questions: [
+          {
+            id: 'qq-m1',
+            question: 'If the discriminant b² - 4ac < 0 for a quadratic equation, how many real roots does it have?',
+            options: ['Two distinct real roots', 'One repeated real root', 'No real roots', 'Infinitely many roots'],
+            correctIndex: 2,
+            explanation: 'When **Δ = b² - 4ac < 0**, the parabola does not cross the x-axis, so there are **no real roots**.',
+          },
+          {
+            id: 'qq-m2',
+            question: 'What is the derivative dy/dx of y = 4x³ - 6x + 5?',
+            options: ['12x² - 6', '12x² - 6x', '4x² - 6', '12x³ - 6'],
+            correctIndex: 0,
+            explanation: 'Applying the power rule `d/dx(axⁿ) = anxⁿ⁻¹` gives **12x² - 6** (the constant 5 differentiates to 0).',
+          },
+        ],
+      },
+    ];
+    await db.quizzes.bulkPut(sampleQuizzes);
+  }
+
+  if (existingKnows === 0) {
+    const sampleKnows: KnowCard[] = [
+      {
+        id: 'know-top-1',
+        title: 'Cheat Sheet: Todas las fórmulas de SUVAT y Fuerzas (A* Note)',
+        author: 'Knower · Top Student',
+        subject: 'Physics',
+        level: 'A-Level',
+        tags: ['Top Note', 'SUVAT', 'Edexcel', 'CAIE'],
+        contentMarkdown:
+          '### Fórmulas imprescindibles (SUVAT)\n- `v = u + at`\n- `s = ut + ½at²`\n- `v² = u² + 2as`\n- `s = ½(u + v)t`\n\n### Truco de examen\n1. Haz siempre una tabla `S, U, V, A, T` y marca con `?` la incógnita.\n2. Si cae libremente hacia abajo, `a = +9.81 m s⁻²` (o `-9.81` si eliges arriba como positivo).',
+        likes: 248,
+        saved: true,
+        isTopNote: true,
+        createdAt: now - 50000,
+      },
+      {
+        id: 'know-top-2',
+        title: 'Resumen visual: Enzimas y Desnaturalización (IGCSE / AS)',
+        author: 'Knower · Bio A*',
+        subject: 'Biology',
+        level: 'IGCSE',
+        tags: ['Top Note', 'Enzymes', 'Mark Scheme'],
+        contentMarkdown:
+          '### Palabras clave obligatorias\n- **Biological catalyst** → baja la energía de activación.\n- **Active site complementary to substrate** → forma **enzyme-substrate complexes (ES)**.\n- **Denatured** (¡NUNCA digas "muere"!) → se rompen enlaces de hidrógeno de la estructura terciaria y el sitio activo cambia de forma.',
+        likes: 184,
+        saved: false,
+        isTopNote: true,
+        createdAt: now - 40000,
+      },
+    ];
+    await db.knows.bulkPut(sampleKnows);
   }
 }

@@ -8,11 +8,14 @@ import type {
   Flashcard,
   FlashcardDeck,
   Folder,
+  KnowCard,
   MemoryBubble,
+  QuizSet,
   ReminderItem,
   RevisionNote,
   StudyPlan,
 } from './types/models';
+import { updateStudyStreak } from './engine/knowunityEngine';
 import {
   DEFAULT_APP_SETTINGS,
   createEmptyPage,
@@ -55,6 +58,8 @@ export function App() {
   const [studyPlans, setStudyPlans] = useState<StudyPlan[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [bubbles, setBubbles] = useState<MemoryBubble[]>([]);
+  const [quizzes, setQuizzes] = useState<QuizSet[]>([]);
+  const [knows, setKnows] = useState<KnowCard[]>([]);
   const [pageCounts, setPageCounts] = useState<Record<string, number>>({});
 
   const [librarySection, setLibrarySection] = useState<LibrarySection>('documents');
@@ -74,7 +79,7 @@ export function App() {
   }, []);
 
   const refreshWorkspace = useCallback(async () => {
-    const [fList, dList, deckList, allPages, revList, planList, remList, bubList] = await Promise.all([
+    const [fList, dList, deckList, allPages, revList, planList, remList, bubList, quizList, knowList] = await Promise.all([
       db.folders.toArray(),
       db.documents.toArray(),
       db.decks.toArray(),
@@ -83,6 +88,8 @@ export function App() {
       db.studyPlans.toArray(),
       db.reminders.toArray(),
       db.memoryBubbles.toArray(),
+      db.quizzes.toArray(),
+      db.knows.toArray(),
     ]);
     const counts: Record<string, number> = {};
     for (const p of allPages) {
@@ -95,6 +102,8 @@ export function App() {
     setStudyPlans(planList);
     setReminders(remList);
     setBubbles(bubList);
+    setQuizzes(quizList);
+    setKnows(knowList);
     setPageCounts(counts);
   }, []);
 
@@ -537,6 +546,13 @@ export function App() {
               subjects: ['Mathematics', 'Chemistry', 'Physics', 'Biology'],
             }
           }
+          gamification={
+            appSettings.gamification ?? {
+              xp: 120,
+              streakDays: 1,
+              quizzesCompleted: 0,
+            }
+          }
           aiSettings={aiSettings}
           onEditProfile={() => setProfileEditorOpen(true)}
           folders={folders}
@@ -546,6 +562,8 @@ export function App() {
           studyPlans={studyPlans}
           reminders={reminders}
           bubbles={bubbles}
+          quizzes={quizzes}
+          knows={knows}
           pageCounts={pageCounts}
           applePencilOnly={appSettings.applePencilOnly}
           activeSection={librarySection}
@@ -701,6 +719,20 @@ export function App() {
           onDeleteBubble={async (id) => {
             await db.memoryBubbles.delete(id);
             await refreshWorkspace();
+          }}
+          onSaveQuiz={async (quiz) => {
+            await db.quizzes.put(quiz);
+            await refreshWorkspace();
+          }}
+          onSaveKnow={async (know) => {
+            await db.knows.put(know);
+            await refreshWorkspace();
+          }}
+          onCreateDeckFromAI={handleCreateDeckFromAI}
+          onAwardXp={async (xp, quizDone) => {
+            const nextGam = updateStudyStreak(appSettings.gamification, xp);
+            if (quizDone) nextGam.quizzesCompleted += 1;
+            await handleUpdateAppSettings({ gamification: nextGam });
           }}
           onNotify={notify}
         />

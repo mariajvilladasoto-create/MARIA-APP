@@ -3,6 +3,7 @@ import {
   Award,
   Bell,
   BookOpen,
+  Brain,
   ChevronRight,
   Copy,
   Download,
@@ -28,13 +29,17 @@ import type {
   AISettings,
   DocumentItem,
   ExamMasteryRating,
+  Flashcard,
   FlashcardDeck,
   Folder,
+  KnowCard,
   Language,
   MemoryBubble,
+  QuizSet,
   ReminderItem,
   RevisionNote,
   StudentProfile,
+  StudyGamification,
   StudyPlan,
 } from '../../types/models';
 import { t } from '../../i18n/translations';
@@ -43,12 +48,14 @@ import { safeHidePopover, safeTogglePopover } from '../../utils/popoverFallback'
 import { ExamHubView } from './ExamHubView';
 import { SaveMyExamsView } from '../Revision/SaveMyExamsView';
 import { MemoraeView } from '../Memorae/MemoraeView';
+import { KnowunityView } from '../Knowunity/KnowunityView';
 
 export type LibrarySection =
   | 'documents'
   | 'favorites'
   | 'exams'
   | 'revision'
+  | 'knowunity'
   | 'memorae'
   | 'studysets'
   | 'trash';
@@ -57,6 +64,7 @@ interface LibraryViewProps {
   lang: Language;
   customAiLanguage?: string;
   studentProfile: StudentProfile;
+  gamification: StudyGamification;
   aiSettings: AISettings;
   onEditProfile: () => void;
   folders: Folder[];
@@ -66,6 +74,8 @@ interface LibraryViewProps {
   studyPlans: StudyPlan[];
   reminders: ReminderItem[];
   bubbles: MemoryBubble[];
+  quizzes: QuizSet[];
+  knows: KnowCard[];
   pageCounts: Record<string, number>;
   applePencilOnly: boolean;
   activeSection: LibrarySection;
@@ -98,6 +108,10 @@ interface LibraryViewProps {
   onDeleteReminder: (id: string) => Promise<void>;
   onSaveBubble: (bubble: MemoryBubble) => Promise<void>;
   onDeleteBubble: (id: string) => Promise<void>;
+  onSaveQuiz: (quiz: QuizSet) => Promise<void>;
+  onSaveKnow: (know: KnowCard) => Promise<void>;
+  onCreateDeckFromAI: (title: string, cards: Array<Pick<Flashcard, 'frontText' | 'backText'>>) => Promise<void>;
+  onAwardXp: (xp: number, quizDone?: boolean) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -105,6 +119,7 @@ export function LibraryView({
   lang,
   customAiLanguage,
   studentProfile,
+  gamification,
   aiSettings,
   onEditProfile,
   folders,
@@ -114,6 +129,8 @@ export function LibraryView({
   studyPlans,
   reminders,
   bubbles,
+  quizzes,
+  knows,
   pageCounts,
   applePencilOnly,
   activeSection,
@@ -146,6 +163,10 @@ export function LibraryView({
   onDeleteReminder,
   onSaveBubble,
   onDeleteBubble,
+  onSaveQuiz,
+  onSaveKnow,
+  onCreateDeckFromAI,
+  onAwardXp,
   onNotify,
 }: LibraryViewProps) {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
@@ -208,7 +229,9 @@ export function LibraryView({
         ? t(lang, 'exams')
         : activeSection === 'revision'
           ? t(lang, 'revisionHub')
-          : activeSection === 'memorae'
+          : activeSection === 'knowunity'
+            ? t(lang, 'knowunityHub')
+            : activeSection === 'memorae'
             ? t(lang, 'memoraeHub')
             : activeSection === 'studysets'
               ? t(lang, 'studySets')
@@ -334,6 +357,22 @@ export function LibraryView({
         <button
           type="button"
           className="sidebar-nav-btn"
+          aria-pressed={activeSection === 'knowunity'}
+          onClick={() => {
+            onChangeSection('knowunity');
+            setSidebarOpen(false);
+          }}
+        >
+          <Brain size={18} aria-hidden="true" />
+          <span style={{ flex: 1 }}>{t(lang, 'knowunityHub')}</span>
+          <span className="badge-pill" style={{ background: 'rgba(124, 58, 237, 0.16)', color: '#7C3AED', fontSize: 10, padding: '1px 6px' }}>
+            PRO
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-nav-btn"
           aria-pressed={activeSection === 'memorae'}
           onClick={() => {
             onChangeSection('memorae');
@@ -445,6 +484,7 @@ export function LibraryView({
             activeSection !== 'studysets' &&
             activeSection !== 'exams' &&
             activeSection !== 'revision' &&
+            activeSection !== 'knowunity' &&
             activeSection !== 'memorae' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <select
@@ -560,6 +600,22 @@ export function LibraryView({
               onCreateDeckFromNote={onCreateDeckFromNote}
               onOpenDocument={onOpenDocument}
               onCreateExam={() => onNewClick('exam')}
+              onNotify={onNotify}
+            />
+          ) : activeSection === 'knowunity' ? (
+            <KnowunityView
+              lang={lang}
+              customAiLanguage={customAiLanguage}
+              studentProfile={studentProfile}
+              gamification={gamification}
+              aiSettings={aiSettings}
+              applePencilOnly={applePencilOnly}
+              quizzes={quizzes}
+              knows={knows}
+              onSaveQuiz={onSaveQuiz}
+              onSaveKnow={onSaveKnow}
+              onCreateDeckFromAI={onCreateDeckFromAI}
+              onAwardXp={onAwardXp}
               onNotify={onNotify}
             />
           ) : activeSection === 'memorae' ? (
